@@ -43,17 +43,19 @@ O `exec` evita deixar um shell extra por trás do compositor; o shell filho do P
 | `space` | Espaço profundo com nebulosas, galáxias, estrelas, planetas, sistemas solares, naves e meteoros. |
 | `aurora` | Faixas animadas de luz polar em tons de teal, esmeralda e violeta. |
 | `ocean` | Fundo marinho em camadas com leito, cardumes, bolhas, tubarões e fauna tropical. |
+| `sakura` | Cerejeiras Yozakura sob o céu noturno, pétalas ao vento, rajadas e chuva ocasional. |
 
 ## Argumentos e atalhos
 
 ```sh
 space-terminal --theme ocean
+space-terminal --theme sakura
 space-terminal --theme space --fps 60
 space-terminal --list
 space-terminal --help
 ```
 
-- `--theme <id>` inicia com `space` (padrão), `aurora` ou `ocean`.
+- `--theme <id>` inicia com `space` (padrão), `aurora`, `ocean` ou `sakura`.
 - `--list` mostra os temas registrados e encerra.
 - `--fps <valor>` configura a taxa em foco, de 1 a 120 FPS (padrão: 30). Em abas sem foco, o runtime reduz a animação para economizar recursos.
 - `Alt+T` troca para o próximo tema sem reiniciar o shell.

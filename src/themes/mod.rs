@@ -1,5 +1,6 @@
 mod aurora;
 mod ocean;
+mod sakura;
 mod space;
 
 use crate::engine::Theme;
@@ -11,7 +12,7 @@ pub struct ThemeMetadata {
     pub description: &'static str,
 }
 
-const AVAILABLE_THEMES: [ThemeMetadata; 3] = [
+const AVAILABLE_THEMES: [ThemeMetadata; 4] = [
     ThemeMetadata {
         id: "space",
         name: "Space",
@@ -27,6 +28,12 @@ const AVAILABLE_THEMES: [ThemeMetadata; 3] = [
         id: "ocean",
         name: "Ocean",
         description: "A layered seabed with drifting schools, bubbles, sharks, and tropical life.",
+    },
+    ThemeMetadata {
+        id: "sakura",
+        name: "Sakura",
+        description:
+            "Yozakura beneath a dusky night sky, with drifting petals, gusts, and occasional rain.",
     },
 ];
 
@@ -46,6 +53,7 @@ pub fn create(id: &str, width: u16, height: u16) -> Option<Box<dyn Theme>> {
         "space" => Some(Box::new(space::SpaceTheme::new(width, height))),
         "aurora" => Some(Box::new(aurora::AuroraTheme::new(width, height))),
         "ocean" => Some(Box::new(ocean::OceanTheme::new(width, height))),
+        "sakura" => Some(Box::new(sakura::SakuraTheme::new(width, height))),
         _ => None,
     }
 }
@@ -73,7 +81,7 @@ mod tests {
     #[test]
     fn registry_lists_and_creates_the_space_theme_by_id() {
         let metadata = available();
-        assert_eq!(metadata.len(), 3);
+        assert_eq!(metadata.len(), 4);
         assert_eq!(metadata[0].id, "space");
 
         let mut theme = create("Space", 80, 24).expect("space theme should be registered");
@@ -88,9 +96,12 @@ mod tests {
             .is_some_and(|notice| notice.text == "SOLAR SYSTEM ON"));
         assert_eq!(next_id("space"), "aurora");
         assert_eq!(next_id("aurora"), "ocean");
+        assert_eq!(next_id("ocean"), "sakura");
+        assert_eq!(next_id("sakura"), "space");
         assert_eq!(index_of("Aurora"), 1);
         assert_eq!(create("Aurora", 80, 24).unwrap().id(), "aurora");
         assert_eq!(create("Ocean", 80, 24).unwrap().id(), "ocean");
+        assert_eq!(create("Sakura", 80, 24).unwrap().id(), "sakura");
 
         let mut canvas = Canvas::new(80, 24);
         theme.render(&mut canvas);
