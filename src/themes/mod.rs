@@ -33,7 +33,7 @@ const AVAILABLE_THEMES: [ThemeMetadata; 4] = [
         id: "sakura",
         name: "Sakura",
         description:
-            "A tall cherry canopy above the observer, with growing 3D petals, a clear day-night sky, wind, and rain.",
+            "A cherry-blossom canopy roof with an open sky window, a continuous day-night cycle, Z-depth petals, coherent wind, and seasonal rain.",
     },
 ];
 
