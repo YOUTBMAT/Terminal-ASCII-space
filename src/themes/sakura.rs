@@ -362,7 +362,8 @@ impl SakuraTheme {
 
     fn try_stick_petal(&mut self, x: f32, y: f32) {
         let in_prompt = x < self.width as f32 * 0.48 && y < self.height as f32 * 0.55;
-        if self.stuck.len() < self.stuck_limit() && !in_prompt && self.rng.gen_bool(0.45) {
+        let stick_chance = if in_prompt { 0.15 } else { 0.45 };
+        if self.stuck.len() < self.stuck_limit() && self.rng.gen_bool(stick_chance) {
             self.stuck.push(StuckPetal {
                 x,
                 y,
