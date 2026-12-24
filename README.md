@@ -43,7 +43,7 @@ O `exec` evita deixar um shell extra por trás do compositor; o shell filho do P
 | `space` | Espaço profundo com nebulosas, galáxias, estrelas, planetas, sistemas solares, naves e meteoros. |
 | `aurora` | Faixas animadas de luz polar em tons de teal, esmeralda e violeta. |
 | `ocean` | Fundo marinho em camadas com leito, cardumes, bolhas, tubarões e fauna tropical. |
-| `sakura` | Cerejeira sobre o observador sob um céu vivo que percorre manhã, dia, entardecer e noite, com pétalas, vento e chuva sazonal. |
+| `sakura` | Cerejeira muito alta vista debaixo do observador: copa-teto, céu de dia/noite, pétalas gigantes em perspectiva Z, vento e chuva sazonal. |
 
 ## Argumentos e atalhos
 
