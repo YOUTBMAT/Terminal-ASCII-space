@@ -57,6 +57,7 @@ struct Petal {
     target_y: f32,
     z: f32,
     duration: f32,
+    stick_cooldown: f32,
     drift: f32,
     flutter: f32,
     phase: f32,
@@ -227,7 +228,13 @@ impl SakuraTheme {
         let primary_count = self.rng.gen_range(3..=4);
         for i in 0..primary_count {
             let t = (i as f32 + self.rng.gen_range(0.15..0.85)) / primary_count as f32;
-            let root = (lerp(base.0, crown.0, t), lerp(base.1, crown.1, t));
+            let root = if t < 0.68 {
+                let trunk_t = t / 0.68;
+                (lerp(base.0, mid.0, trunk_t), lerp(base.1, mid.1, trunk_t))
+            } else {
+                let trunk_t = (t - 0.68) / 0.32;
+                (lerp(mid.0, crown.0, trunk_t), lerp(mid.1, crown.1, trunk_t))
+            };
             let end = (
                 (root.0 + self.rng.gen_range(-0.18..0.14) * w).clamp(-w * 0.12, w * 1.12),
                 (root.1 - self.rng.gen_range(0.08..0.18) * h).clamp(-h * 0.12, h * 0.42),
@@ -383,8 +390,8 @@ impl SakuraTheme {
                     (
                         ((index as f32 + self.rng.gen_range(0.1..0.9)) / side_count as f32)
                             * w
-                            * 0.25,
-                        self.rng.gen_range(0.01..0.11) * h,
+                            * 0.13,
+                        self.rng.gen_range(0.17..0.21) * h,
                     )
                 } else if index < side_count * 2 {
                     (
@@ -426,13 +433,74 @@ impl SakuraTheme {
                 } else {
                     self.rng.gen_range(2.0..4.0) * scale
                 },
-                ry: if index < side_count * 2 {
-                    self.rng.gen_range(1.5..2.3) * scale
+                ry: if index < side_count {
+                    self.rng.gen_range(3.2..4.2) * scale
+                } else if index < side_count * 2 {
+                    self.rng.gen_range(1.7..2.5) * scale
                 } else {
                     self.rng.gen_range(1.0..2.0) * scale
                 },
                 depth: 0.18,
             });
+        }
+
+        self.clusters.push(Cluster {
+            x: w * (0.09 + self.rng.gen_range(-0.015..0.015)),
+            y: h * 0.29,
+            rx: 4.2 * scale,
+            ry: 3.8 * scale,
+            depth: 0.18,
+        });
+
+        let (window_x, window_y) = window_center(w, h, self.time);
+        let window_rx = w * 0.26;
+        let window_ry = h * 0.18;
+        let rim_count = if w < 100.0 { 9 } else { 15 };
+        for index in 0..rim_count {
+            let t = index as f32 / (rim_count - 1) as f32 * 1.9 - 0.95;
+            self.clusters.push(Cluster {
+                x: window_x + t * window_rx,
+                y: window_y + window_ry * (1.0 - t * t).sqrt() + 5.0 * scale,
+                rx: 4.8 * scale,
+                ry: 2.8 * scale,
+                depth: 0.60,
+            });
+        }
+
+        let terminal_ends: Vec<(f32, f32)> = self
+            .branches
+            .iter()
+            .enumerate()
+            .filter(|(index, branch)| {
+                let has_child = self.branches.iter().enumerate().any(|(other, child)| {
+                    other != *index
+                        && ((branch.end.0 - child.start.0).powi(2)
+                            + (branch.end.1 - child.start.1).powi(2))
+                        .sqrt()
+                            <= 1.5
+                });
+                !has_child
+                    && branch.end.0 >= 0.0
+                    && branch.end.0 < w
+                    && branch.end.1 >= 0.0
+                    && branch.end.1 < h
+            })
+            .map(|(_, branch)| branch.end)
+            .collect();
+        for (x, y) in terminal_ends {
+            if !self.clusters.iter().any(|cluster| {
+                let dx = (x - cluster.x) / cluster.rx.max(1.0);
+                let dy = (y - cluster.y) / cluster.ry.max(1.0);
+                dx * dx + dy * dy <= 1.0
+            }) {
+                self.clusters.push(Cluster {
+                    x,
+                    y,
+                    rx: 4.0 * scale,
+                    ry: 2.2 * scale,
+                    depth: 0.55,
+                });
+            }
         }
     }
 
@@ -506,12 +574,13 @@ impl SakuraTheme {
                 y,
                 age: 0.0,
                 radius: self.rng.gen_range(2.0..4.2),
-                lifetime: self.rng.gen_range(0.6..1.5),
-                satellites: self.rng.gen_range(2..=5),
+                lifetime: self.rng.gen_range(0.8..1.8),
+                satellites: self.rng.gen_range(4..=8),
                 seed: self.rng.gen(),
             });
         }
-        if self.lens_drops.len() < self.lens_drop_limit && self.rng.gen_bool(0.28) {
+        let drop_chance = self.rng.gen_range(0.30..=0.50);
+        if self.lens_drops.len() < self.lens_drop_limit && self.rng.gen_bool(drop_chance) {
             let lifetime = self.rng.gen_range(3.0..10.0);
             self.lens_drops.push(LensDrop {
                 x,
@@ -519,7 +588,7 @@ impl SakuraTheme {
                 lifetime,
                 duration: lifetime,
                 speed: self.rng.gen_range(0.35..1.6),
-                trail: self.rng.gen_range(2.0..4.5),
+                trail: self.rng.gen_range(3.0..8.0),
                 phase: self.rng.gen_range(0.0..std::f32::consts::TAU),
             });
         }
@@ -563,6 +632,7 @@ impl SakuraTheme {
             target_y,
             z,
             duration: self.rng.gen_range(6.0..14.0),
+            stick_cooldown: 0.0,
             drift: self.rng.gen_range(-0.24..0.24),
             flutter: self.rng.gen_range(0.8..2.6),
             phase: self.rng.gen_range(0.0..std::f32::consts::TAU),
@@ -609,8 +679,9 @@ impl SakuraTheme {
                     origin_y: stuck.y,
                     target_x: stuck.x + self.wind_direction * self.rng.gen_range(10.0..30.0),
                     target_y: stuck.y - self.rng.gen_range(4.0..12.0),
-                    z: 0.05,
-                    duration: 3.0,
+                    z: 1.0,
+                    duration: self.rng.gen_range(9.0..13.0),
+                    stick_cooldown: 6.0,
                     drift: self.wind_direction * self.rng.gen_range(0.4..0.9),
                     flutter: 1.8,
                     phase: stuck.phase,
@@ -633,7 +704,7 @@ impl SakuraTheme {
         let night = Rgb(122, 90, 130);
         let warm = blend(day, evening, evening_warmth(self.day_phase));
         let color = blend(warm, night, self.night_factor());
-        blend(color, Rgb(162, 174, 184), self.wetness * 0.82)
+        blend(color, Rgb(92, 104, 119), self.wetness * 0.92)
     }
 
     fn wind(&self) -> f32 {
@@ -770,6 +841,7 @@ impl Theme for SakuraTheme {
         let wind = self.wind();
         for petal in &mut self.petals {
             petal.z -= dt / petal.duration;
+            petal.stick_cooldown = (petal.stick_cooldown - dt).max(0.0);
             let progress = smoothstep(1.0 - petal.z);
             let sway = (self.time * petal.flutter + petal.phase).sin() * 1.8 * progress;
             petal.x = lerp(petal.origin_x, petal.target_x, progress)
@@ -784,7 +856,7 @@ impl Theme for SakuraTheme {
         while i < self.petals.len() {
             let petal = self.petals[i];
             if petal.z <= 0.0 || petal.y > h + 6.0 || petal.x < -12.0 || petal.x > w + 12.0 {
-                if petal.z <= 0.0 {
+                if petal.z <= 0.0 && petal.stick_cooldown <= 0.0 {
                     self.try_stick(petal.x, petal.y);
                 }
                 self.petals.swap_remove(i);
@@ -1082,7 +1154,7 @@ impl SakuraTheme {
         let night = self.night_factor();
         let light = blend(Rgb(90, 64, 56), Rgb(58, 44, 51), night);
         let middle = blend(Rgb(61, 43, 43), Rgb(42, 32, 38), night);
-        let shadow = blend(Rgb(36, 26, 30), Rgb(23, 18, 24), night);
+        let shadow = blend(Rgb(42, 30, 34), Rgb(23, 18, 24), night);
         let wind = self.wind();
         for branch in &self.branches {
             let sway = wind * (1.0 - branch.depth) * 0.38;
@@ -1104,6 +1176,47 @@ impl SakuraTheme {
     fn draw_canopy(&self, cells: &mut [Cell], width: usize, height: usize) {
         let night = self.night_factor();
         let wind = self.wind();
+        let roof_rows = height * 2 / 5;
+        for y in 0..height {
+            for x in 0..width {
+                let x_f = x as f32;
+                let y_f = y as f32;
+                let in_prompt = x_f < width as f32 * 0.50 && y_f < height as f32 * 0.28;
+                let window = window_distance(x_f, y_f, width as f32, height as f32, self.time);
+                if in_prompt
+                    || y >= roof_rows
+                    || window < 1.0
+                    || canopy_edge_open(self.noise_seed, x, y, width, height)
+                {
+                    continue;
+                }
+
+                let noise_top = value_noise(
+                    self.noise_seed ^ 0xbb67_ae85,
+                    (x_f - wind * 0.18) / 3.5,
+                    y_f / 2.6,
+                );
+                let noise_bottom = value_noise(
+                    self.noise_seed ^ 0x3c6e_f372,
+                    (x_f - wind * 0.18) / 3.5,
+                    (y_f + 0.5) / 2.6,
+                );
+                let depth = (0.38 + 0.22 * (y_f / height as f32)).clamp(0.35, 0.62);
+                let alpha_top = (0.58 + noise_top * 0.20).clamp(0.0, 0.82);
+                let alpha_bottom = (0.58 + noise_bottom * 0.20).clamp(0.0, 0.82);
+                let top = blossom_color(noise_top, depth, night, self.day_phase);
+                let bottom = blossom_color(noise_bottom, depth, night, self.day_phase);
+                let cell = &mut cells[y * width + x];
+                let top = blend(cell.fg, top, alpha_top);
+                let bottom = blend(cell.bg, bottom, alpha_bottom);
+                cell.ch = '▀';
+                cell.fg = top;
+                cell.bg = bottom;
+                cell.ambient_fg = top;
+                cell.ambient_bg = bottom;
+            }
+        }
+
         for cluster in &self.clusters {
             let sway = (wind * (0.2 + cluster.depth * 0.95)).clamp(-4.0, 4.0);
             let cx = cluster.x + sway;
@@ -1125,8 +1238,27 @@ impl SakuraTheme {
                     let window =
                         window_distance(x as f32, y as f32, width as f32, height as f32, self.time);
                     let in_prompt =
-                        x < (width as f32 * 0.45) as i32 && y < (height as f32 * 0.25) as i32;
-                    if window < 1.0 || d >= 1.0 || (in_prompt && cluster.depth > 0.2) {
+                        x < (width as f32 * 0.50) as i32 && y < (height as f32 * 0.28) as i32;
+                    if window < 1.0
+                        || d >= 1.0
+                        || (in_prompt && cluster.depth > 0.2)
+                        || (y as usize >= roof_rows
+                            && cluster.depth < 0.6
+                            && !(in_prompt && cluster.depth <= 0.2))
+                        || y as usize + 1 == roof_rows
+                            && (x < (width as f32 * 0.10) as i32
+                                || x >= (width as f32 * 0.94) as i32
+                                || (x as usize) >= width * 54 / 100
+                                    && (x as usize) < width * 68 / 100)
+                        || cluster.depth < 0.6
+                            && canopy_edge_open(
+                                self.noise_seed,
+                                x as usize,
+                                y as usize,
+                                width,
+                                height,
+                            )
+                    {
                         continue;
                     }
                     let coverage = smoothstep((window - 1.0) / 0.25);
@@ -1291,80 +1423,120 @@ impl SakuraTheme {
     }
 
     fn draw_lens_effects(&self, cells: &mut [Cell], width: usize, height: usize) {
-        let water = if self.night_factor() > 0.5 {
-            Rgb(126, 151, 178)
-        } else {
-            Rgb(158, 190, 211)
-        };
         for splash in &self.lens_splashes {
             let progress = (splash.age / splash.lifetime).clamp(0.0, 1.0);
-            let radius = 0.2 + splash.radius * progress;
-            let fade = (1.0 - progress).powi(2);
-            let extent_x = (radius * 2.0 + 2.0).ceil() as i32;
-            let extent_y = (radius + 2.0).ceil() as i32;
+            let fade = (1.0 - smoothstep((progress - 0.68) / 0.32)).max(0.18);
+            let scale = (splash.radius / 3.0).clamp(0.85, 1.2);
+            let radius_x = (1.5 + progress * 2.0) * scale;
+            let radius_y = (1.0 + progress) * scale;
+            let extent_x = radius_x.ceil() as i32;
+            let extent_y = radius_y.ceil() as i32;
             for dy in -extent_y..=extent_y {
                 for dx in -extent_x..=extent_x {
-                    let radial = ((dx as f32 * 0.5).powi(2) + (dy as f32).powi(2)).sqrt();
-                    let edge = 1.0 - ((radial - radius).abs() / 0.30).clamp(0.0, 1.0);
-                    let alpha = edge * fade * 0.48;
-                    if alpha <= 0.01 {
+                    let radial =
+                        ((dx as f32 / radius_x).powi(2) + (dy as f32 / radius_y).powi(2)).sqrt();
+                    if (radial - 1.0).abs() > 0.16 {
                         continue;
                     }
                     let x = splash.x.round() as i32 + dx;
                     let y = splash.y.round() as i32 + dy;
-                    if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
-                        continue;
-                    }
-                    let under = cells[y as usize * width + x as usize].fg;
-                    let refracted = blend(water, under, 0.35);
-                    put_blended_subpixel(cells, width, height, x, y, refracted, alpha);
+                    put_contrast_subpixel(
+                        cells,
+                        width,
+                        height,
+                        x,
+                        y,
+                        22,
+                        (0.86 * fade).clamp(0.42, 0.86),
+                    );
                 }
             }
+
+            let center_alpha = (0.94 * (1.0 - progress * 0.48) * fade).clamp(0.48, 0.94);
+            for dy in -1..=0 {
+                for dx in -1..=0 {
+                    put_contrast_subpixel(
+                        cells,
+                        width,
+                        height,
+                        splash.x.round() as i32 + dx,
+                        splash.y.round() as i32 + dy,
+                        38,
+                        center_alpha,
+                    );
+                }
+            }
+            put_contrast_subpixel(
+                cells,
+                width,
+                height,
+                splash.x.round() as i32 - 1,
+                splash.y.round() as i32 - 1,
+                42,
+                center_alpha,
+            );
+
             for satellite in 0..splash.satellites {
                 let seed = splash.seed as u64;
                 let angle = (satellite as f32 / splash.satellites as f32) * std::f32::consts::TAU
                     + hash01(seed, satellite as i32, 0) * 0.7;
-                let distance = radius * (0.72 + hash01(seed, 0, satellite as i32) * 0.5);
-                let x = splash.x + angle.cos() * distance * 2.0;
-                let y = splash.y + angle.sin() * distance;
-                put_blended_cell(
+                let distance = 1.25 + hash01(seed, 0, satellite as i32) * 1.25;
+                let x = splash.x + angle.cos() * distance * 1.5;
+                let y = splash.y + angle.sin() * distance * 0.85;
+                put_contrast_cell(
                     cells,
                     width,
                     height,
                     x.round() as i32,
                     y.round() as i32,
-                    if satellite % 2 == 0 { '⠁' } else { '·' },
-                    water,
-                    fade * 0.5,
+                    22,
+                    (0.84 * fade).clamp(0.38, 0.84),
                 );
             }
         }
         for drop in &self.lens_drops {
             let opacity = (drop.lifetime / drop.duration).clamp(0.0, 1.0);
-            let color = blend(water, Rgb(213, 225, 236), 0.35);
             let trail_steps = drop.trail.ceil() as i32;
             for step in 1..=trail_steps {
                 let fraction = step as f32 / (trail_steps + 1) as f32;
                 let drift = (self.time * 0.7 + drop.phase).sin() * step as f32 * 0.15;
-                put_blended_subpixel(
+                put_contrast_subpixel(
                     cells,
                     width,
                     height,
                     (drop.x - drift).round() as i32,
                     (drop.y - step as f32).round() as i32,
-                    color,
-                    opacity * (1.0 - fraction) * 0.30,
+                    13,
+                    (opacity * (1.0 - fraction * 0.55) * 0.78).clamp(0.30, 0.78),
                 );
             }
-            put_blended_cell(
+            let cx = drop.x.round() as i32;
+            let cy = drop.y.round() as i32;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let nx = dx as f32 / 1.2;
+                    let ny = (dy as f32 - 0.1) / 1.5;
+                    if nx * nx + ny * ny <= 1.0 {
+                        put_contrast_subpixel(
+                            cells,
+                            width,
+                            height,
+                            cx + dx,
+                            cy + dy,
+                            25,
+                            (opacity * 0.88).clamp(0.40, 0.88),
+                        );
+                    }
+                }
+            }
+            put_contrast_subpixel(
                 cells,
                 width,
                 height,
-                drop.x.round() as i32,
-                drop.y.round() as i32,
-                '⠿',
-                color,
-                opacity * 0.48,
+                cx - 1,
+                cy - 1,
+                34,
+                (opacity * 0.9).clamp(0.45, 0.9),
             );
         }
     }
@@ -1416,9 +1588,21 @@ fn window_center(width: f32, height: f32, time: f32) -> (f32, f32) {
 
 fn window_distance(x: f32, y: f32, width: f32, height: f32, time: f32) -> f32 {
     let (cx, cy) = window_center(width, height, time);
-    let dx = (x - cx) / (width * 0.24).max(1.0);
-    let dy = (y - cy) / (height * 0.16).max(1.0);
+    let dx = (x - cx) / (width * 0.26).max(1.0);
+    let dy = (y - cy) / (height * 0.18).max(1.0);
     (dx * dx + dy * dy).sqrt()
+}
+
+fn canopy_edge_open(seed: u64, x: usize, y: usize, width: usize, height: usize) -> bool {
+    let roof_rows = height * 2 / 5;
+    let edge_density = if width < 100 { 1.0 } else { 0.90 };
+    y + 1 == roof_rows
+        && (x < width * 15 / 100
+            || x >= width * 92 / 100
+            || x >= width * 54 / 100 && x < width * 68 / 100
+            || (x as u64 + seed) % 7 == 0
+            || (x < width * 27 / 100 || x >= width * 55 / 100)
+                && hash01(seed, x as i32, y as i32) < edge_density)
 }
 
 fn prompt_veil(x: f32, y: f32, width: f32, height: f32) -> f32 {
@@ -1455,6 +1639,75 @@ fn blend(background: Rgb, foreground: Rgb, alpha: f32) -> Rgb {
         lerp(background.1 as f32, foreground.1 as f32, t) as u8,
         lerp(background.2 as f32, foreground.2 as f32, t) as u8,
     )
+}
+
+fn color_luminance(color: Rgb) -> f32 {
+    0.2126 * color.0 as f32 + 0.7152 * color.1 as f32 + 0.0722 * color.2 as f32
+}
+
+fn contrast_water_tint(background: Rgb, minimum_delta: u8, alpha: f32) -> Rgb {
+    let bright = Rgb(224, 239, 250);
+    let dark = Rgb(30, 46, 66);
+    let luminance = color_luminance(background);
+    let bright_room = (color_luminance(bright) - luminance).abs();
+    let dark_room = (luminance - color_luminance(dark)).abs();
+    let endpoint = if bright_room >= dark_room {
+        bright
+    } else {
+        dark
+    };
+    let room = bright_room.max(dark_room);
+    let required = (minimum_delta as f32 + 5.0) / alpha.max(0.05);
+    blend(
+        background,
+        endpoint,
+        (required / room.max(1.0)).clamp(0.0, 1.0),
+    )
+}
+
+fn put_contrast_subpixel(
+    cells: &mut [Cell],
+    width: usize,
+    height: usize,
+    x: i32,
+    y: i32,
+    minimum_delta: u8,
+    alpha: f32,
+) {
+    if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+        return;
+    }
+    let cell = &mut cells[y as usize * width + x as usize];
+    let alpha = alpha.clamp(0.05, 1.0);
+    let tint = contrast_water_tint(cell.fg, minimum_delta, alpha);
+    let fg = blend(cell.fg, tint, alpha);
+    let tint_bg = contrast_water_tint(cell.bg, minimum_delta, alpha);
+    let bg = blend(cell.bg, tint_bg, alpha);
+    cell.ch = '▀';
+    cell.fg = fg;
+    cell.bg = bg;
+    cell.ambient_fg = fg;
+    cell.ambient_bg = bg;
+}
+
+fn put_contrast_cell(
+    cells: &mut [Cell],
+    width: usize,
+    height: usize,
+    x: i32,
+    y: i32,
+    minimum_delta: u8,
+    alpha: f32,
+) {
+    if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+        return;
+    }
+    let cell = &mut cells[y as usize * width + x as usize];
+    let alpha = alpha.clamp(0.05, 1.0);
+    let tint = contrast_water_tint(cell.fg, minimum_delta, alpha);
+    cell.ch = '⠁';
+    cell.fg = blend(cell.fg, tint, alpha);
+    cell.ambient_fg = cell.fg;
 }
 
 fn full_cell(color: Rgb) -> Cell {
@@ -1694,8 +1947,8 @@ fn draw_petal_sprite(
             let nx = local_x / half_w;
             let u = ((nx + 1.0) * 0.5).clamp(0.0, 1.0);
             let ny = local_y / half_h;
-            let profile = (0.10 + 0.90 * (std::f32::consts::PI * u).sin().max(0.0).powf(0.72))
-                * (1.0 - 0.68 * u.powi(4));
+            let profile = (0.035 + 0.965 * (std::f32::consts::PI * u).sin().max(0.0).powf(0.72))
+                * (1.0 - 0.72 * u.powi(6));
             let shape = (ny / profile.max(0.04)).powi(2);
             let notch = u < 0.20 && ny.abs() < (0.20 - u) * 0.34;
             if (-1.0..=1.0).contains(&nx) && shape < 1.0 && !notch {
@@ -1705,12 +1958,11 @@ fn draw_petal_sprite(
                     color,
                     smoothstep(u * 0.86 + edge * 0.14),
                 );
-                c = blend(c, Rgb(117, 83, 104), smoothstep((ny + 0.25) * 0.72) * 0.12);
                 if large && edge > 0.72 {
                     c = blend(c, Rgb(253, 238, 242), 0.62);
                 }
                 let vein_center = 0.12 * (u - 0.5) + 0.08 * (u - 0.5).powi(2);
-                let vein = (ny - vein_center).abs() < 0.10 && u > 0.15 && u < 0.9;
+                let vein = (ny - vein_center).abs() < 0.055 && u > 0.12 && u < 0.92;
                 if vein {
                     c = blend(c, blend(color, Rgb(117, 65, 93), 0.65), 0.72);
                 }
@@ -1738,6 +1990,17 @@ mod tests {
 
     fn test_theme(width: u16, height: u16, seed: u64) -> SakuraTheme {
         SakuraTheme::with_rng(width, height, StdRng::seed_from_u64(seed))
+    }
+
+    fn canopy_mask(theme: &SakuraTheme, width: usize, height: usize, sky: Rgb) -> Vec<bool> {
+        let mut canvas = Canvas::new(width as u16, height as u16);
+        canvas.cells_mut().fill(full_cell(sky));
+        theme.draw_canopy(canvas.cells_mut(), width, height);
+        canvas
+            .cells_mut()
+            .iter()
+            .map(|cell| cell.fg != sky || cell.bg != sky)
+            .collect()
     }
 
     #[test]
@@ -1926,6 +2189,32 @@ mod tests {
     }
 
     #[test]
+    fn detached_petals_cannot_restick_during_the_six_second_cooldown() {
+        let mut theme = test_theme(120, 36, 101);
+        theme.petals.clear();
+        theme.stuck.clear();
+        theme.stuck.push(StuckPetal {
+            x: 100.0,
+            y: 20.0,
+            lifetime: 10.0,
+            exit: 0,
+            phase: 0.0,
+            rotation: 0.0,
+        });
+        theme.detach_stuck(1.0);
+        assert_eq!(theme.petals.len(), 1);
+        assert_eq!(theme.petals[0].stick_cooldown, 6.0);
+        for _ in 0..23 {
+            theme.update(0.25, 0.0);
+        }
+        assert!(theme.stuck.is_empty());
+        assert!(theme.petals[0].stick_cooldown > 0.0);
+        theme.petals[0].z = -0.01;
+        theme.update(0.0, 0.0);
+        assert!(theme.stuck.is_empty());
+    }
+
+    #[test]
     fn lens_impacts_stay_within_randomized_limits_and_avoid_the_prompt() {
         let mut theme = test_theme(120, 36, 29);
         assert!((6..=14).contains(&theme.lens_splash_limit));
@@ -1949,9 +2238,18 @@ mod tests {
         assert!(!theme.lens_splashes.is_empty());
         assert!(theme.lens_splashes.len() >= 6);
         assert!(theme.lens_splashes.len() <= theme.lens_splash_limit);
+        assert!(theme
+            .lens_splashes
+            .iter()
+            .all(|splash| (0.8..1.8).contains(&splash.lifetime)
+                && (4..=8).contains(&splash.satellites)));
         assert!(!theme.lens_drops.is_empty());
         assert!(theme.lens_drops.len() >= 4);
         assert!(theme.lens_drops.len() <= theme.lens_drop_limit);
+        assert!(theme
+            .lens_drops
+            .iter()
+            .all(|drop| (3.0..=8.0).contains(&drop.trail)));
         let prompt_safe_splashes = theme
             .lens_splashes
             .iter()
@@ -1992,6 +2290,29 @@ mod tests {
             phase: 0.0,
         });
         theme.draw_lens_effects(canvas.cells_mut(), 120, 36);
+        let center_delta =
+            (color_luminance(canvas.cell(60, 16).fg) - color_luminance(background)).abs();
+        let ring_delta =
+            (color_luminance(canvas.cell(62, 16).fg) - color_luminance(background)).abs();
+        assert!(
+            center_delta >= 35.0,
+            "splash center contrast was {center_delta}"
+        );
+        assert!(ring_delta >= 20.0, "splash ring contrast was {ring_delta}");
+        let satellite_count = canvas
+            .cells_mut()
+            .iter()
+            .filter(|cell| cell.ch == '⠁')
+            .count();
+        assert!(satellite_count >= 4);
+        assert!(
+            canvas.cell(74, 13).fg != background,
+            "the lens trail should remain visible"
+        );
+        assert!(
+            (14..=18).any(|y| (73..=75).any(|x| canvas.cell(x, y).fg != background)),
+            "the lens droplet should have a visible body"
+        );
         assert!(canvas
             .cells_mut()
             .iter()
@@ -2119,7 +2440,8 @@ mod tests {
                 let coverage = pink_count as f32 / (width as usize * top_rows) as f32;
                 assert!(
                     coverage_range.contains(&coverage),
-                    "{width}x{height} canopy coverage was {coverage:.1}%"
+                    "{width}x{height} canopy coverage was {:.1}%",
+                    coverage * 100.0
                 );
 
                 let left_side = (0..8.min(height as usize))
@@ -2160,6 +2482,106 @@ mod tests {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn canopy_is_one_dense_component_without_enclosed_sky_holes() {
+        let width = 120usize;
+        let height = 36usize;
+        let sky = Rgb(74, 144, 196);
+        for seed in [31, 71, 113] {
+            let theme = test_theme(width as u16, height as u16, seed);
+            let canopy = canopy_mask(&theme, width, height, sky);
+            let total = canopy.iter().filter(|covered| **covered).count();
+            let mut visited = vec![false; canopy.len()];
+            let mut largest = 0;
+            let mut components = Vec::new();
+            for start in 0..canopy.len() {
+                if !canopy[start] || visited[start] {
+                    continue;
+                }
+                let mut queue = std::collections::VecDeque::from([start]);
+                visited[start] = true;
+                let mut size = 0;
+                let (mut min_x, mut max_x, mut min_y, mut max_y) = (width, 0, height, 0);
+                while let Some(index) = queue.pop_front() {
+                    size += 1;
+                    let x = index % width;
+                    let y = index / width;
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                    for dy in -1..=1 {
+                        for dx in -1..=1 {
+                            if dx == 0 && dy == 0 {
+                                continue;
+                            }
+                            let nx = x as i32 + dx;
+                            let ny = y as i32 + dy;
+                            if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 {
+                                continue;
+                            }
+                            let next = ny as usize * width + nx as usize;
+                            if canopy[next] && !visited[next] {
+                                visited[next] = true;
+                                queue.push_back(next);
+                            }
+                        }
+                    }
+                }
+                largest = largest.max(size);
+                components.push((size, min_x, min_y, max_x, max_y));
+            }
+            assert!(
+                largest * 10 >= total * 9,
+                "seed {seed} canopy largest component is {largest}/{total}: {components:?}"
+            );
+
+            let mut empty_seen = vec![false; canopy.len()];
+            for start in 0..canopy.len() {
+                if canopy[start] || empty_seen[start] {
+                    continue;
+                }
+                let mut queue = std::collections::VecDeque::from([start]);
+                empty_seen[start] = true;
+                let mut reaches_edge = false;
+                let mut touches_window = false;
+                while let Some(index) = queue.pop_front() {
+                    let x = index % width;
+                    let y = index / width;
+                    reaches_edge |= x == 0 || y == 0 || x + 1 == width || y + 1 == height;
+                    touches_window |= window_distance(
+                        x as f32,
+                        y as f32,
+                        width as f32,
+                        height as f32,
+                        theme.time,
+                    ) < 1.0;
+                    for (nx, ny) in [
+                        (x as i32 - 1, y as i32),
+                        (x as i32 + 1, y as i32),
+                        (x as i32, y as i32 - 1),
+                        (x as i32, y as i32 + 1),
+                    ] {
+                        if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 {
+                            continue;
+                        }
+                        let next = ny as usize * width + nx as usize;
+                        if !canopy[next] && !empty_seen[next] {
+                            empty_seen[next] = true;
+                            queue.push_back(next);
+                        }
+                    }
+                }
+                assert!(
+                    reaches_edge || touches_window,
+                    "seed {seed} has enclosed sky outside the window near ({},{})",
+                    start % width,
+                    start / width
+                );
             }
         }
     }
@@ -2210,6 +2632,58 @@ mod tests {
     }
 
     #[test]
+    fn every_branch_is_connected_and_ends_in_foliage() {
+        let theme = test_theme(120, 36, 97);
+        let point_distance =
+            |a: (f32, f32), b: (f32, f32)| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
+        let distance_to_branch = |point: (f32, f32), branch: &Branch| {
+            let dx = branch.end.0 - branch.start.0;
+            let dy = branch.end.1 - branch.start.1;
+            let length_sq = dx * dx + dy * dy;
+            let t = if length_sq <= f32::EPSILON {
+                0.0
+            } else {
+                (((point.0 - branch.start.0) * dx + (point.1 - branch.start.1) * dy) / length_sq)
+                    .clamp(0.0, 1.0)
+            };
+            point_distance(point, (branch.start.0 + dx * t, branch.start.1 + dy * t))
+        };
+        let connected = |a: &Branch, b: &Branch| {
+            distance_to_branch(a.start, b) <= 1.5
+                || distance_to_branch(a.end, b) <= 1.5
+                || distance_to_branch(b.start, a) <= 1.5
+                || distance_to_branch(b.end, a) <= 1.5
+        };
+        let mut visited = vec![false; theme.branches.len()];
+        let mut queue = std::collections::VecDeque::from([0usize]);
+        visited[0] = true;
+        while let Some(index) = queue.pop_front() {
+            for (other, branch) in theme.branches.iter().enumerate() {
+                if !visited[other] && connected(&theme.branches[index], branch) {
+                    visited[other] = true;
+                    queue.push_back(other);
+                }
+            }
+        }
+        assert!(visited.iter().all(|connected| *connected));
+
+        for (index, branch) in theme.branches.iter().enumerate() {
+            let has_child = theme.branches.iter().enumerate().any(|(other, child)| {
+                other != index && point_distance(branch.end, child.start) <= 1.5
+            });
+            if has_child {
+                continue;
+            }
+            let ends_in_blossom = theme.clusters.iter().any(|cluster| {
+                let dx = (branch.end.0 - cluster.x) / cluster.rx.max(1.0);
+                let dy = (branch.end.1 - cluster.y) / cluster.ry.max(1.0);
+                dx * dx + dy * dy <= 1.0
+            });
+            assert!(ends_in_blossom, "branch {index} ends in open sky");
+        }
+    }
+
+    #[test]
     fn branches_stay_below_the_visual_area_and_daylight_floor() {
         let mut theme = test_theme(120, 36, 47);
         theme.day_phase = 0.25;
@@ -2231,7 +2705,7 @@ mod tests {
         );
         assert!(branches
             .iter()
-            .all(|cell| { cell.fg.0 >= 0x24 && cell.fg.1 >= 0x1a && cell.fg.2 >= 0x1e }));
+            .all(|cell| { cell.fg.0 >= 0x2a && cell.fg.1 >= 0x1e && cell.fg.2 >= 0x22 }));
         let mut bark_tones: Vec<_> = branches.iter().map(|cell| cell.fg).collect();
         bark_tones.sort_by_key(|color| (color.0, color.1, color.2));
         bark_tones.dedup();
@@ -2253,6 +2727,7 @@ mod tests {
         assert!(luminance(night) <= luminance(day) * 0.60);
         theme.wetness = 1.0;
         let rainy = theme.petal_color();
+        assert!(luminance(rainy) <= luminance(day) * 0.60);
         assert!((rainy.0 as i16 - rainy.1 as i16).abs() < 40);
 
         let base = Rgb(30, 40, 50);
