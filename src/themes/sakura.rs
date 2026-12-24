@@ -17,6 +17,7 @@ struct Branch {
     end: (f32, f32),
     width: f32,
     depth: f32,
+    tone: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -26,6 +27,7 @@ struct Cluster {
     rx: f32,
     ry: f32,
     depth: f32,
+    tone: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -202,303 +204,178 @@ impl SakuraTheme {
         let w = self.width.max(1) as f32;
         let h = self.height.max(1) as f32;
         let scale = (w.min(h) / 36.0).clamp(0.7, 1.35);
-        let base = (w * 1.03, h * 1.02);
-        let mid = (
-            w * (0.87 + self.rng.gen_range(-0.018..0.018)),
-            h * (0.68 + self.rng.gen_range(-0.025..0.025)),
-        );
-        let crown = (
-            w * (0.68 + self.rng.gen_range(-0.035..0.035)),
-            h * (0.22 + self.rng.gen_range(-0.025..0.025)),
-        );
-        let base_width = (8.0 * scale).clamp(5.0, 9.0);
-        self.branches.push(Branch {
-            start: base,
-            end: mid,
-            width: base_width,
-            depth: 0.08,
-        });
-        self.branches.push(Branch {
-            start: mid,
-            end: crown,
-            width: base_width * 0.30,
-            depth: 0.25,
-        });
+        let points = [
+            (w * 1.03, h * 1.03),
+            (
+                w * (0.94 + self.rng.gen_range(-0.008..0.008)),
+                h * (0.84 + self.rng.gen_range(-0.012..0.012)),
+            ),
+            (
+                w * (0.85 + self.rng.gen_range(-0.012..0.012)),
+                h * (0.64 + self.rng.gen_range(-0.015..0.015)),
+            ),
+            (
+                w * (0.78 + self.rng.gen_range(-0.012..0.012)),
+                h * (0.44 + self.rng.gen_range(-0.015..0.015)),
+            ),
+            (
+                w * (0.76 + self.rng.gen_range(-0.015..0.015)),
+                h * (0.20 + self.rng.gen_range(-0.012..0.012)),
+            ),
+        ];
+        let trunk_width = (8.0 * scale).clamp(5.5, 10.5);
+        let trunk_tone = self.rng.gen_range(0.25..0.65);
+        for index in 0..points.len() - 1 {
+            self.branches.push(Branch {
+                start: points[index],
+                end: points[index + 1],
+                width: trunk_width * 0.70_f32.powi(index as i32),
+                depth: 0.16 + index as f32 * 0.12,
+                tone: trunk_tone,
+            });
+        }
 
+        let mut primary_segments = Vec::new();
         let primary_count = self.rng.gen_range(3..=4);
-        for i in 0..primary_count {
-            let t = (i as f32 + self.rng.gen_range(0.15..0.85)) / primary_count as f32;
-            let root = if t < 0.68 {
-                let trunk_t = t / 0.68;
-                (lerp(base.0, mid.0, trunk_t), lerp(base.1, mid.1, trunk_t))
-            } else {
-                let trunk_t = (t - 0.68) / 0.32;
-                (lerp(mid.0, crown.0, trunk_t), lerp(mid.1, crown.1, trunk_t))
-            };
-            let end = (
-                (root.0 + self.rng.gen_range(-0.18..0.14) * w).clamp(-w * 0.12, w * 1.12),
-                (root.1 - self.rng.gen_range(0.08..0.18) * h).clamp(-h * 0.12, h * 0.42),
+        for index in 0..primary_count {
+            let t =
+                0.30 + (index as f32 + self.rng.gen_range(0.2..0.8)) / primary_count as f32 * 0.55;
+            let (root, root_width) = point_on_trunk(&points, trunk_width, t);
+            let target = canopy_point(
+                root.0 - self.rng.gen_range(0.10..0.28) * w,
+                root.1 - self.rng.gen_range(0.13..0.30) * h,
+                w,
+                h,
+            );
+            let bend = canopy_point(
+                lerp(root.0, target.0, 0.56) + self.rng.gen_range(-0.025..0.025) * w,
+                lerp(root.1, target.1, 0.56) + self.rng.gen_range(-0.02..0.02) * h,
+                w,
+                h,
+            );
+            let tone = self.rng.gen_range(0.28..0.82);
+            let first_width = root_width * self.rng.gen_range(0.32..0.42);
+            self.branches.push(Branch {
+                start: root,
+                end: bend,
+                width: first_width,
+                depth: 0.55,
+                tone,
+            });
+            self.branches.push(Branch {
+                start: bend,
+                end: target,
+                width: first_width * 0.76,
+                depth: 0.68,
+                tone,
+            });
+            primary_segments.push(self.branches.len() - 1);
+        }
+
+        let mut secondary_segments = Vec::new();
+        let secondary_count = self.rng.gen_range(8..=10);
+        for _ in 0..secondary_count {
+            let parent_index = primary_segments[self.rng.gen_range(0..primary_segments.len())];
+            let parent = self.branches[parent_index];
+            let t = self.rng.gen_range(0.25..0.82);
+            let root = (
+                lerp(parent.start.0, parent.end.0, t),
+                lerp(parent.start.1, parent.end.1, t),
+            );
+            let target = canopy_point(
+                root.0 + self.rng.gen_range(-0.13..0.07) * w,
+                root.1 - self.rng.gen_range(0.08..0.18) * h,
+                w,
+                h,
+            );
+            let width = (parent.width * self.rng.gen_range(0.32..0.43)).max(0.75);
+            let tone = self.rng.gen_range(0.24..0.86);
+            self.branches.push(Branch {
+                start: root,
+                end: target,
+                width,
+                depth: 0.76,
+                tone,
+            });
+            secondary_segments.push(self.branches.len() - 1);
+        }
+
+        let fine_count = self.rng.gen_range(5..=7);
+        for _ in 0..fine_count {
+            let parent_index = secondary_segments[self.rng.gen_range(0..secondary_segments.len())];
+            let parent = self.branches[parent_index];
+            let t = self.rng.gen_range(0.34..0.86);
+            let root = (
+                lerp(parent.start.0, parent.end.0, t),
+                lerp(parent.start.1, parent.end.1, t),
+            );
+            let target = canopy_point(
+                root.0 + self.rng.gen_range(-0.08..0.08) * w,
+                root.1 - self.rng.gen_range(0.04..0.11) * h,
+                w,
+                h,
             );
             self.branches.push(Branch {
                 start: root,
-                end,
-                width: base_width * self.rng.gen_range(0.14..0.21),
-                depth: 0.42,
+                end: target,
+                width: (parent.width * self.rng.gen_range(0.36..0.52)).max(0.65),
+                depth: 0.88,
+                tone: self.rng.gen_range(0.30..0.90),
             });
         }
-        let branch_ends: Vec<(f32, f32)> = self.branches.iter().skip(2).map(|b| b.end).collect();
-        for (index, end) in branch_ends.into_iter().enumerate() {
-            let count = self.rng.gen_range(1..=2);
-            for branch_index in 0..count {
-                let side = if (index + branch_index) % 2 == 0 {
-                    -1.0
-                } else {
-                    1.0
-                };
-                let tip = (
-                    (end.0 + side * self.rng.gen_range(0.03..0.09) * w).clamp(-w * 0.15, w * 1.15),
-                    (end.1 - self.rng.gen_range(0.02..0.07) * h).clamp(-h * 0.18, h * 0.38),
-                );
-                self.branches.push(Branch {
-                    start: end,
-                    end: tip,
-                    width: (base_width * self.rng.gen_range(0.08..0.12)).max(0.65),
-                    depth: 0.72,
-                });
+
+        for branch in self.branches.clone() {
+            let length = distance(branch.start, branch.end);
+            let step = if branch.depth < 0.4 {
+                7.5 * scale
+            } else if branch.depth < 0.75 {
+                5.5 * scale
+            } else {
+                4.0 * scale
             }
-        }
-
-        self.branches.extend([
-            Branch {
-                start: crown,
-                end: (w * 0.12, h * 0.02),
-                width: base_width * 0.12,
-                depth: 0.48,
-            },
-            Branch {
-                start: crown,
-                end: (w * 0.92, h * 0.01),
-                width: base_width * 0.12,
-                depth: 0.48,
-            },
-        ]);
-
-        let near_count = if w < 80.0 { 6 } else { 8 };
-        let middle_count = if w < 80.0 { 18 } else { 24 };
-        let far_count = if w < 80.0 { 25 } else { 34 };
-        let near_positions = [
-            (-0.08, 0.12),
-            (0.08, -0.05),
-            (0.22, -0.12),
-            (0.42, -0.15),
-            (0.62, -0.15),
-            (0.82, -0.12),
-            (0.98, -0.04),
-            (1.08, 0.14),
-        ];
-        for &(x, y) in near_positions.iter().take(near_count) {
-            let compact_edge = if w < 100.0 && x > 0.5 { 0.9 } else { 1.0 };
-            self.clusters.push(Cluster {
-                x: (x + self.rng.gen_range(-0.025..0.025)) * w,
-                y: (y + self.rng.gen_range(-0.025..0.025)) * h,
-                rx: self.rng.gen_range(
-                    if w < 80.0 { 7.0 } else { 10.0 }..=if w < 80.0 { 13.0 } else { 18.0 },
-                ) * scale
-                    * compact_edge,
-                ry: self
-                    .rng
-                    .gen_range(if w < 80.0 { 4.0 } else { 5.0 }..=if w < 80.0 { 7.0 } else { 9.0 })
-                    * scale
-                    * compact_edge,
-                depth: 0.9,
-            });
-        }
-        let window_angle = self.rng.gen_range(0.0..std::f32::consts::TAU);
-        let skeleton = self.branches.clone();
-        for index in 0..middle_count {
-            let mut candidate = None;
-            for _ in 0..64 {
-                let angle = window_angle
-                    + index as f32 * std::f32::consts::TAU / middle_count as f32
-                    + self.rng.gen_range(-0.12..0.12);
-                let radius = self.rng.gen_range(1.12..1.34);
-                let (cx, cy) = window_center(w, h, self.time);
-                let x = cx + angle.cos() * radius * w * 0.24;
-                let y = cy + angle.sin() * radius * h * 0.16;
-                if x >= -w * 0.05
-                    && x < w * 1.05
-                    && y >= -h * 0.12
-                    && y < h * 0.45
-                    && !(x < w * 0.45 && y < h * 0.25)
-                {
-                    candidate = Some((x, y));
-                    break;
+            .max(2.5);
+            let count = (length / step).ceil().max(1.0) as usize;
+            for index in 0..=count {
+                let t = index as f32 / count as f32;
+                let x = lerp(branch.start.0, branch.end.0, t);
+                let y = lerp(branch.start.1, branch.end.1, t);
+                if !canopy_contains(x, y, w, h) {
+                    continue;
                 }
-            }
-            let angle = window_angle + index as f32 * std::f32::consts::TAU / middle_count as f32;
-            let (cx, cy) = window_center(w, h, self.time);
-            let (x, y) =
-                candidate.unwrap_or((cx + angle.cos() * w * 0.31, cy + angle.sin() * h * 0.22));
-            let rx = self.rng.gen_range(5.0..=9.0) * scale;
-            let ry = self.rng.gen_range(3.0..=5.0) * scale;
-            self.clusters.push(Cluster {
-                x,
-                y,
-                rx,
-                ry,
-                depth: 0.55,
-            });
-            if index % 4 == 0 {
-                let attach = skeleton
-                    .iter()
-                    .map(|branch| {
-                        let dx = branch.end.0 - branch.start.0;
-                        let dy = branch.end.1 - branch.start.1;
-                        let length_sq = dx * dx + dy * dy;
-                        let t = if length_sq <= f32::EPSILON {
-                            0.0
-                        } else {
-                            (((x - branch.start.0) * dx + (y - branch.start.1) * dy) / length_sq)
-                                .clamp(0.0, 1.0)
-                        };
-                        (branch.start.0 + dx * t, branch.start.1 + dy * t)
-                    })
-                    .min_by(|a, b| {
-                        ((a.0 - x).powi(2) + (a.1 - y).powi(2))
-                            .total_cmp(&((b.0 - x).powi(2) + (b.1 - y).powi(2)))
-                    })
-                    .unwrap_or((w * 0.7, h * 0.2));
-                let dx = x - attach.0;
-                let dy = y - attach.1;
-                let distance = ((dx / rx.max(1.0)).powi(2) + (dy / ry.max(1.0)).powi(2))
-                    .sqrt()
-                    .max(1.0);
-                let end = (x - dx / distance * 0.78, y - dy / distance * 0.78);
-                self.branches.push(Branch {
-                    start: attach,
-                    end,
-                    width: 0.55,
-                    depth: 0.78,
-                });
-            }
-        }
-        let side_count = if w < 80.0 { 10 } else { 15 };
-        for index in 0..far_count {
-            let mut candidate = None;
-            for _ in 0..64 {
-                let (x, y) = if index < side_count {
+                let proximity = (y / h).clamp(0.0, 1.0);
+                let (rx, ry) = if proximity > 0.34 {
                     (
-                        ((index as f32 + self.rng.gen_range(0.1..0.9)) / side_count as f32)
-                            * w
-                            * 0.13,
-                        self.rng.gen_range(0.17..0.21) * h,
+                        self.rng.gen_range(4.5..7.0) * scale,
+                        self.rng.gen_range(2.3..4.1) * scale,
                     )
-                } else if index < side_count * 2 {
+                } else if proximity < 0.17 {
                     (
-                        (0.75
-                            + (index as f32 - side_count as f32 + self.rng.gen_range(0.1..0.9))
-                                / side_count as f32
-                                * 0.25)
-                            * w,
-                        self.rng.gen_range(0.01..0.11) * h,
+                        self.rng.gen_range(2.1..4.0) * scale,
+                        self.rng.gen_range(1.0..2.1) * scale,
                     )
                 } else {
-                    let angle = self.rng.gen_range(0.0..std::f32::consts::TAU);
-                    let radius = self.rng.gen_range(0.96..1.32);
-                    let (cx, cy) = window_center(w, h, self.time);
                     (
-                        cx + angle.cos() * radius * w * 0.24,
-                        cy + angle.sin() * radius * h * 0.16,
+                        self.rng.gen_range(3.2..5.5) * scale,
+                        self.rng.gen_range(1.7..3.2) * scale,
                     )
                 };
-                if x >= 0.0
-                    && x < w
-                    && y >= -h * 0.04
-                    && y < h * 0.42
-                    && window_distance(x, y, w, h, self.time) > 1.0
-                {
-                    candidate = Some((x, y));
-                    break;
-                }
-            }
-            let (cx, cy) = window_center(w, h, self.time);
-            let angle = self.rng.gen_range(0.0..std::f32::consts::TAU);
-            let (x, y) =
-                candidate.unwrap_or((cx + angle.cos() * w * 0.29, cy + angle.sin() * h * 0.19));
-            self.clusters.push(Cluster {
-                x,
-                y,
-                rx: if index < side_count * 2 {
-                    self.rng.gen_range(2.8..4.2) * scale
-                } else {
-                    self.rng.gen_range(2.0..4.0) * scale
-                },
-                ry: if index < side_count {
-                    self.rng.gen_range(3.2..4.2) * scale
-                } else if index < side_count * 2 {
-                    self.rng.gen_range(1.7..2.5) * scale
-                } else {
-                    self.rng.gen_range(1.0..2.0) * scale
-                },
-                depth: 0.18,
-            });
-        }
-
-        self.clusters.push(Cluster {
-            x: w * (0.09 + self.rng.gen_range(-0.015..0.015)),
-            y: h * 0.29,
-            rx: 4.2 * scale,
-            ry: 3.8 * scale,
-            depth: 0.18,
-        });
-
-        let (window_x, window_y) = window_center(w, h, self.time);
-        let window_rx = w * 0.26;
-        let window_ry = h * 0.18;
-        let rim_count = if w < 100.0 { 9 } else { 15 };
-        for index in 0..rim_count {
-            let t = index as f32 / (rim_count - 1) as f32 * 1.9 - 0.95;
-            self.clusters.push(Cluster {
-                x: window_x + t * window_rx,
-                y: window_y + window_ry * (1.0 - t * t).sqrt() + 5.0 * scale,
-                rx: 4.8 * scale,
-                ry: 2.8 * scale,
-                depth: 0.60,
-            });
-        }
-
-        let terminal_ends: Vec<(f32, f32)> = self
-            .branches
-            .iter()
-            .enumerate()
-            .filter(|(index, branch)| {
-                let has_child = self.branches.iter().enumerate().any(|(other, child)| {
-                    other != *index
-                        && ((branch.end.0 - child.start.0).powi(2)
-                            + (branch.end.1 - child.start.1).powi(2))
-                        .sqrt()
-                            <= 1.5
-                });
-                !has_child
-                    && branch.end.0 >= 0.0
-                    && branch.end.0 < w
-                    && branch.end.1 >= 0.0
-                    && branch.end.1 < h
-            })
-            .map(|(_, branch)| branch.end)
-            .collect();
-        for (x, y) in terminal_ends {
-            if !self.clusters.iter().any(|cluster| {
-                let dx = (x - cluster.x) / cluster.rx.max(1.0);
-                let dy = (y - cluster.y) / cluster.ry.max(1.0);
-                dx * dx + dy * dy <= 1.0
-            }) {
                 self.clusters.push(Cluster {
                     x,
                     y,
-                    rx: 4.0 * scale,
-                    ry: 2.2 * scale,
-                    depth: 0.55,
+                    rx,
+                    ry,
+                    depth: proximity,
+                    tone: (branch.tone + self.rng.gen_range(-0.12..0.12)).clamp(0.0, 1.0),
+                });
+            }
+            if canopy_contains(branch.end.0, branch.end.1, w, h) {
+                self.clusters.push(Cluster {
+                    x: branch.end.0,
+                    y: branch.end.1,
+                    rx: 4.2 * scale,
+                    ry: 2.4 * scale,
+                    depth: (branch.end.1 / h).clamp(0.0, 1.0),
+                    tone: branch.tone,
                 });
             }
         }
@@ -507,15 +384,25 @@ impl SakuraTheme {
     fn generate_sky(&mut self) {
         self.clouds.clear();
         self.stars.clear();
+        let width = self.width.max(1) as f32;
+        let height = self.height.max(1) as f32;
         for _ in 0..self.rng.gen_range(4..=8) {
-            let width = self.width.max(1) as f32;
-            let height = self.height.max(1) as f32;
-            let (cx, cy) = window_center(width, height, 0.0);
-            let angle = self.rng.gen_range(0.0..std::f32::consts::TAU);
-            let radius = self.rng.gen_range(0.12..0.78);
+            let mut point = (width * 0.28, height * 0.30);
+            for _ in 0..32 {
+                let candidate = (
+                    self.rng.gen_range(0.14..0.63) * width,
+                    self.rng.gen_range(0.14..0.66) * height,
+                );
+                if !canopy_contains(candidate.0, candidate.1, width, height)
+                    && !(candidate.0 < width * 0.45 && candidate.1 < height * 0.25)
+                {
+                    point = candidate;
+                    break;
+                }
+            }
             self.clouds.push(Cloud {
-                x: (cx + angle.cos() * radius * width * 0.20) / width,
-                y: (cy + angle.sin() * radius * height * 0.12) / height,
+                x: point.0 / width,
+                y: point.1 / height,
                 rx: self.rng.gen_range(0.055..0.09),
                 ry: self.rng.gen_range(0.035..0.06),
                 speed: self.rng.gen_range(0.4..1.8),
@@ -530,14 +417,22 @@ impl SakuraTheme {
                 16..=19 => '✦',
                 _ => '·',
             };
-            let angle = self.rng.gen_range(0.0..std::f32::consts::TAU);
-            let radius = self.rng.gen::<f32>().sqrt() * 0.84;
-            let (cx, cy) = window_center(self.width.max(1) as f32, self.height.max(1) as f32, 0.0);
+            let mut point = (width * 0.24, height * 0.38);
+            for _ in 0..32 {
+                let candidate = (
+                    self.rng.gen_range(0.03..0.78) * width,
+                    self.rng.gen_range(0.03..0.88) * height,
+                );
+                if !canopy_contains(candidate.0, candidate.1, width, height)
+                    && !(candidate.0 < width * 0.45 && candidate.1 < height * 0.25)
+                {
+                    point = candidate;
+                    break;
+                }
+            }
             self.stars.push(Star {
-                x: (cx + angle.cos() * radius * self.width.max(1) as f32 * 0.24)
-                    / self.width.max(1) as f32,
-                y: (cy + angle.sin() * radius * self.height.max(1) as f32 * 0.16)
-                    / self.height.max(1) as f32,
+                x: point.0 / width,
+                y: point.1 / height,
                 phase: self.rng.gen_range(0.0..std::f32::consts::TAU),
                 speed: self.rng.gen_range(0.35..1.6),
                 glyph,
@@ -978,12 +873,7 @@ impl SakuraTheme {
         visibility: f32,
     ) {
         let phase = self.day_phase.rem_euclid(1.0);
-        let angle = phase * std::f32::consts::TAU;
-        let (window_x, window_y) = window_center(width as f32, height as f32, self.time);
-        let cx = (window_x + angle.cos() * width as f32 * 0.055)
-            .clamp(width as f32 * 0.32, width as f32 * 0.55);
-        let cy = (window_y + angle.sin() * height as f32 * 0.045)
-            .clamp(height as f32 * 0.12, height as f32 * 0.32);
+        let (cx, cy) = celestial_position(phase, width as f32, height as f32, self.time);
         let radius = (width.min(height) as f32 / 12.0).clamp(2.5, 3.5);
         let sun_visible = (1.0 - night).clamp(0.0, 1.0) * visibility;
         if sun_visible > 0.05 {
@@ -996,20 +886,9 @@ impl SakuraTheme {
                 radius + 4.0,
                 Rgb(247, 215, 116),
                 0.35 * sun_visible,
-                self.time,
             );
             let core = blend(Rgb(247, 215, 116), Rgb(255, 243, 196), 0.85);
-            draw_filled_disc(
-                cells,
-                width,
-                height,
-                cx,
-                cy,
-                radius,
-                core,
-                sun_visible,
-                self.time,
-            );
+            draw_filled_disc(cells, width, height, cx, cy, radius, core, sun_visible);
         }
         let moon_visible = night * visibility;
         if moon_visible > 0.05 {
@@ -1023,7 +902,6 @@ impl SakuraTheme {
                 moon_radius + 3.5,
                 Rgb(216, 226, 246),
                 0.25 * moon_visible,
-                self.time,
             );
             draw_filled_disc(
                 cells,
@@ -1034,7 +912,6 @@ impl SakuraTheme {
                 moon_radius,
                 Rgb(238, 242, 250),
                 moon_visible,
-                self.time,
             );
             if self.moon_phase < 0.5 {
                 draw_filled_disc(
@@ -1046,7 +923,6 @@ impl SakuraTheme {
                     moon_radius * 0.78,
                     Rgb(26, 36, 64),
                     moon_visible,
-                    self.time,
                 );
             }
         }
@@ -1060,8 +936,8 @@ impl SakuraTheme {
             let x = (star.x * width as f32) as i32;
             let y = (star.y * height as f32) as i32;
             if alpha > 0.05
-                && window_distance(x as f32, y as f32, width as f32, height as f32, self.time)
-                    < 0.92
+                && !canopy_contains(x as f32, y as f32, width as f32, height as f32)
+                && !(x < (width as f32 * 0.45) as i32 && y < (height as f32 * 0.25) as i32)
             {
                 put_blended_cell(
                     cells,
@@ -1100,27 +976,12 @@ impl SakuraTheme {
             };
             for lobe in 0..lobe_count {
                 let seed = cloud.seed as u64 ^ (lobe as u64).wrapping_mul(0x9e37_79b9);
-                let lateral = (lobe as f32 / (lobe_count - 1) as f32) * 1.25 - 0.625;
-                let offset_x = (hash01(seed, lobe as i32, 0) - 0.5) * 0.20;
-                let offset_y = if lobe == 0 || lobe + 1 == lobe_count {
-                    0.08 + hash01(seed, 0, lobe as i32) * 0.10
-                } else {
-                    -0.12 - hash01(seed, 1, lobe as i32) * 0.22
-                };
-                let lobe_cx = cx + (lateral + offset_x) * rx;
-                let lobe_cy = cy + offset_y * ry;
-                let lobe_rx = rx
-                    * if lobe == 0 || lobe + 1 == lobe_count {
-                        0.42
-                    } else {
-                        0.34
-                    };
-                let lobe_ry = ry
-                    * if lobe == 0 || lobe + 1 == lobe_count {
-                        0.62
-                    } else {
-                        0.78
-                    };
+                let angle = hash01(seed, lobe as i32, 2) * std::f32::consts::TAU;
+                let radius = hash01(seed, 1, lobe as i32).sqrt() * 0.52;
+                let lobe_cx = cx + angle.cos() * radius * rx;
+                let lobe_cy = cy + angle.sin() * radius * ry * 0.72;
+                let lobe_rx = rx * (0.30 + hash01(seed, 2, lobe as i32) * 0.20);
+                let lobe_ry = ry * (0.68 + hash01(seed, 3, lobe as i32) * 0.36);
                 let left = (lobe_cx - lobe_rx - 1.0).floor() as i32;
                 let right = (lobe_cx + lobe_rx + 1.0).ceil() as i32;
                 let top = (lobe_cy - lobe_ry - 1.0).floor() as i32;
@@ -1140,7 +1001,10 @@ impl SakuraTheme {
                             .clamp(0.0, 1.0);
                         let mut color = blend(shadow, light, 1.0 - vertical * 0.72);
                         color = blend(color, rain_cloud, self.wetness * 0.65);
-                        if x < (width as f32 * 0.45) as i32 && y < (height as f32 * 0.25) as i32 {
+                        if canopy_contains(x as f32, y as f32, width as f32, height as f32)
+                            || (x < (width as f32 * 0.45) as i32
+                                && y < (height as f32 * 0.25) as i32)
+                        {
                             continue;
                         }
                         put_blended_subpixel(cells, width, height, x, y, color, alpha);
@@ -1157,6 +1021,9 @@ impl SakuraTheme {
         let shadow = blend(Rgb(42, 30, 34), Rgb(23, 18, 24), night);
         let wind = self.wind();
         for branch in &self.branches {
+            if branch.depth > 0.80 {
+                continue;
+            }
             let sway = wind * (1.0 - branch.depth) * 0.38;
             draw_thick_branch(
                 cells,
@@ -1168,7 +1035,6 @@ impl SakuraTheme {
                 light,
                 middle,
                 shadow,
-                self.time,
             );
         }
     }
@@ -1176,39 +1042,31 @@ impl SakuraTheme {
     fn draw_canopy(&self, cells: &mut [Cell], width: usize, height: usize) {
         let night = self.night_factor();
         let wind = self.wind();
-        let roof_rows = height * 2 / 5;
+        let w = width as f32;
+        let h = height as f32;
+        let sway = wind * 0.55;
         for y in 0..height {
             for x in 0..width {
                 let x_f = x as f32;
                 let y_f = y as f32;
-                let in_prompt = x_f < width as f32 * 0.50 && y_f < height as f32 * 0.28;
-                let window = window_distance(x_f, y_f, width as f32, height as f32, self.time);
-                if in_prompt
-                    || y >= roof_rows
-                    || window < 1.0
-                    || canopy_edge_open(self.noise_seed, x, y, width, height)
+                let tree_x = x_f - sway;
+                if !canopy_visual_contains(tree_x, y_f, w, h, self.noise_seed)
+                    || (x_f < w * 0.45 && y_f < h * 0.25)
                 {
                     continue;
                 }
-
-                let noise_top = value_noise(
-                    self.noise_seed ^ 0xbb67_ae85,
-                    (x_f - wind * 0.18) / 3.5,
-                    y_f / 2.6,
-                );
-                let noise_bottom = value_noise(
-                    self.noise_seed ^ 0x3c6e_f372,
-                    (x_f - wind * 0.18) / 3.5,
-                    (y_f + 0.5) / 2.6,
-                );
-                let depth = (0.38 + 0.22 * (y_f / height as f32)).clamp(0.35, 0.62);
-                let alpha_top = (0.58 + noise_top * 0.20).clamp(0.0, 0.82);
-                let alpha_bottom = (0.58 + noise_bottom * 0.20).clamp(0.0, 0.82);
-                let top = blossom_color(noise_top, depth, night, self.day_phase);
-                let bottom = blossom_color(noise_bottom, depth, night, self.day_phase);
+                let canopy_depth = ((tree_x / w - 0.46) / 0.54).clamp(0.0, 1.0);
+                let distance_noise =
+                    value_noise(self.noise_seed ^ 0xbb67_ae85, tree_x / 7.0, y_f / 4.0);
+                let tone = (0.28 + canopy_depth * 0.24 + distance_noise * 0.34).clamp(0.0, 1.0);
+                let depth = (0.18 + y_f / h * 0.78).clamp(0.15, 0.96);
+                let top_tone = (tone + 0.035).clamp(0.0, 1.0);
+                let bottom_tone = (tone - 0.035).clamp(0.0, 1.0);
+                let top = blossom_color(top_tone, depth, night, self.day_phase);
+                let bottom = blossom_color(bottom_tone, depth, night, self.day_phase);
                 let cell = &mut cells[y * width + x];
-                let top = blend(cell.fg, top, alpha_top);
-                let bottom = blend(cell.bg, bottom, alpha_bottom);
+                let top = blend(cell.fg, top, 0.77);
+                let bottom = blend(cell.bg, bottom, 0.77);
                 cell.ch = '▀';
                 cell.fg = top;
                 cell.bg = bottom;
@@ -1235,64 +1093,25 @@ impl SakuraTheme {
                     let dx = (x as f32 - cx) / rx.max(1.0);
                     let dy = (y as f32 - cy) / ry.max(1.0);
                     let d = dx * dx + dy * dy;
-                    let window =
-                        window_distance(x as f32, y as f32, width as f32, height as f32, self.time);
-                    let in_prompt =
-                        x < (width as f32 * 0.50) as i32 && y < (height as f32 * 0.28) as i32;
-                    if window < 1.0
-                        || d >= 1.0
-                        || (in_prompt && cluster.depth > 0.2)
-                        || (y as usize >= roof_rows
-                            && cluster.depth < 0.6
-                            && !(in_prompt && cluster.depth <= 0.2))
-                        || y as usize + 1 == roof_rows
-                            && (x < (width as f32 * 0.10) as i32
-                                || x >= (width as f32 * 0.94) as i32
-                                || (x as usize) >= width * 54 / 100
-                                    && (x as usize) < width * 68 / 100)
-                        || cluster.depth < 0.6
-                            && canopy_edge_open(
-                                self.noise_seed,
-                                x as usize,
-                                y as usize,
-                                width,
-                                height,
-                            )
+                    if d >= 1.0
+                        || !canopy_visual_contains(x as f32 - sway, y as f32, w, h, self.noise_seed)
+                        || (x < (w * 0.45) as i32 && y < (h * 0.25) as i32)
                     {
                         continue;
                     }
-                    let coverage = smoothstep((window - 1.0) / 0.25);
                     let falloff = smoothstep((1.0 - d) * 3.0);
-                    let noise_top = value_noise(self.noise_seed, x as f32 / 4.0, y as f32 / 4.0);
-                    let noise_bottom = value_noise(
-                        self.noise_seed ^ 0x9e37_79b9,
-                        x as f32 / 4.0,
-                        (y as f32 + 0.5) / 4.0,
-                    );
-                    let detail_top = value_noise(
-                        self.noise_seed ^ 0xbf58_476d,
-                        x as f32 / 2.0,
-                        y as f32 / 2.0,
-                    );
-                    let detail_bottom = value_noise(
-                        self.noise_seed ^ 0x94d0_49bb,
-                        x as f32 / 2.0,
-                        (y as f32 + 0.5) / 2.0,
-                    );
-                    let top_noise = noise_top * 0.72 + detail_top * 0.28;
-                    let bottom_noise = noise_bottom * 0.72 + detail_bottom * 0.28;
+                    let texture = value_noise(self.noise_seed, x as f32 / 3.5, y as f32 / 2.5);
+                    let top_tone = (cluster.tone + (texture - 0.5) * 0.16).clamp(0.0, 1.0);
+                    let bottom_tone = (cluster.tone - (texture - 0.5) * 0.16).clamp(0.0, 1.0);
                     let fog = if cluster.depth < 0.3 { 0.45 } else { 0.0 };
                     let cell = &mut cells[y as usize * width + x as usize];
                     let bg_top = cell.fg;
                     let bg_bottom = cell.bg;
-                    let alpha_top = (falloff * coverage * (0.75 + 0.25 * top_noise) * (1.0 - fog))
-                        .clamp(0.0, 0.82);
-                    let alpha_bottom =
-                        (falloff * coverage * (0.75 + 0.25 * bottom_noise) * (1.0 - fog))
-                            .clamp(0.0, 0.82);
-                    let top_rose = blossom_color(top_noise, cluster.depth, night, self.day_phase);
+                    let alpha_top = (falloff * 0.68 * (1.0 - fog)).clamp(0.0, 0.74);
+                    let alpha_bottom = (falloff * 0.68 * (1.0 - fog)).clamp(0.0, 0.74);
+                    let top_rose = blossom_color(top_tone, cluster.depth, night, self.day_phase);
                     let bottom_rose =
-                        blossom_color(bottom_noise, cluster.depth, night, self.day_phase);
+                        blossom_color(bottom_tone, cluster.depth, night, self.day_phase);
                     let top_color = blend(bg_top, top_rose, alpha_top);
                     let bottom_color = blend(bg_bottom, bottom_rose, alpha_bottom);
                     cell.ch = '▀';
@@ -1579,30 +1398,75 @@ fn blossom_color(noise: f32, depth: f32, night: f32, phase: f32) -> Rgb {
     blend(night_color, Rgb(168, 132, 158), fog)
 }
 
-fn window_center(width: f32, height: f32, time: f32) -> (f32, f32) {
+fn canopy_left_edge(y: f32, width: f32, height: f32) -> f32 {
+    width * (0.46 + 0.14 * (y / height.max(1.0)).clamp(0.0, 1.0))
+}
+
+fn canopy_bottom_edge(x: f32, width: f32, height: f32) -> f32 {
+    let progress = ((x / width.max(1.0) - 0.46) / 0.54).clamp(0.0, 1.0);
+    height * (0.08 + 0.54 * progress.powf(1.4))
+}
+
+fn canopy_contains(x: f32, y: f32, width: f32, height: f32) -> bool {
+    x >= canopy_left_edge(y, width, height) && y >= 0.0 && y <= canopy_bottom_edge(x, width, height)
+}
+
+fn canopy_visual_contains(x: f32, y: f32, width: f32, height: f32, seed: u64) -> bool {
+    let left_noise = (value_noise(seed ^ 0x3c6e_f372, 0.0, y / 3.5) - 0.5) * 1.8;
+    let bottom_noise = (value_noise(seed ^ 0xbb67_ae85, x / 4.0, 0.0) - 0.5) * 3.2;
+    x >= canopy_left_edge(y, width, height) + left_noise
+        && y >= 0.0
+        && y <= canopy_bottom_edge(x, width, height) + bottom_noise
+}
+
+fn canopy_point(mut x: f32, mut y: f32, width: f32, height: f32) -> (f32, f32) {
+    y = y.clamp(0.0, height * 0.60);
+    for _ in 0..4 {
+        let max_x = (width * 0.995).max(0.0);
+        let min_x = (canopy_left_edge(y, width, height) + 0.5).min(max_x);
+        x = x.clamp(min_x, max_x);
+        y = y.min(canopy_bottom_edge(x, width, height) - 0.5).max(0.0);
+    }
+    (x, y)
+}
+
+fn point_on_trunk(points: &[(f32, f32)], width: f32, t: f32) -> ((f32, f32), f32) {
+    let progress = t.clamp(0.0, 0.9999) * (points.len() - 1) as f32;
+    let index = progress.floor() as usize;
+    let local = progress - index as f32;
     (
-        width * 0.40 + (time * 0.037).sin() * 3.0,
-        height * 0.20 + (time * 0.029).sin() * 0.8,
+        (
+            lerp(points[index].0, points[index + 1].0, local),
+            lerp(points[index].1, points[index + 1].1, local),
+        ),
+        width * 0.70_f32.powi(index as i32),
     )
 }
 
-fn window_distance(x: f32, y: f32, width: f32, height: f32, time: f32) -> f32 {
-    let (cx, cy) = window_center(width, height, time);
-    let dx = (x - cx) / (width * 0.26).max(1.0);
-    let dy = (y - cy) / (height * 0.18).max(1.0);
-    (dx * dx + dy * dy).sqrt()
+fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
+    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
 }
 
-fn canopy_edge_open(seed: u64, x: usize, y: usize, width: usize, height: usize) -> bool {
-    let roof_rows = height * 2 / 5;
-    let edge_density = if width < 100 { 1.0 } else { 0.90 };
-    y + 1 == roof_rows
-        && (x < width * 15 / 100
-            || x >= width * 92 / 100
-            || x >= width * 54 / 100 && x < width * 68 / 100
-            || (x as u64 + seed) % 7 == 0
-            || (x < width * 27 / 100 || x >= width * 55 / 100)
-                && hash01(seed, x as i32, y as i32) < edge_density)
+#[cfg(test)]
+fn point_segment_distance(point: (f32, f32), branch: &Branch) -> f32 {
+    let dx = branch.end.0 - branch.start.0;
+    let dy = branch.end.1 - branch.start.1;
+    let length_sq = dx * dx + dy * dy;
+    let t = if length_sq <= f32::EPSILON {
+        0.0
+    } else {
+        (((point.0 - branch.start.0) * dx + (point.1 - branch.start.1) * dy) / length_sq)
+            .clamp(0.0, 1.0)
+    };
+    distance(point, (branch.start.0 + dx * t, branch.start.1 + dy * t))
+}
+
+fn celestial_position(phase: f32, width: f32, height: f32, time: f32) -> (f32, f32) {
+    let angle = phase * std::f32::consts::TAU;
+    (
+        width * (0.39 + angle.cos() * 0.045 + (time * 0.037).sin() * 0.012),
+        height * (0.34 + angle.sin() * 0.075 + (time * 0.029).sin() * 0.018),
+    )
 }
 
 fn prompt_veil(x: f32, y: f32, width: f32, height: f32) -> f32 {
@@ -1793,7 +1657,6 @@ fn draw_filled_disc(
     radius: f32,
     color: Rgb,
     alpha: f32,
-    time: f32,
 ) {
     let yr = radius.ceil() as i32;
     let xr = (radius * 2.0).ceil() as i32;
@@ -1804,9 +1667,7 @@ fn draw_filled_disc(
             if nx * nx + ny * ny <= 1.0 {
                 let x = cx.round() as i32 + dx;
                 let y = cy.round() as i32 + dy;
-                if window_distance(x as f32, y as f32, width as f32, height as f32, time) <= 1.0 {
-                    put_blended_subpixel(cells, width, height, x, y, color, alpha);
-                }
+                put_blended_subpixel(cells, width, height, x, y, color, alpha);
             }
         }
     }
@@ -1822,7 +1683,6 @@ fn draw_halo(
     radius: f32,
     color: Rgb,
     max_alpha: f32,
-    time: f32,
 ) {
     let yr = radius.ceil() as i32;
     let xr = (radius * 2.0).ceil() as i32;
@@ -1834,9 +1694,6 @@ fn draw_halo(
             }
             let x = cx.round() as i32 + dx;
             let y = cy.round() as i32 + dy;
-            if window_distance(x as f32, y as f32, width as f32, height as f32, time) > 1.0 {
-                continue;
-            }
             let alpha = max_alpha * (1.0 - radial / radius.max(0.1));
             put_blended_subpixel(cells, width, height, x, y, color, alpha);
         }
@@ -1854,29 +1711,18 @@ fn draw_thick_branch(
     light: Rgb,
     middle: Rgb,
     shadow: Rgb,
-    time: f32,
 ) {
     let steps = ((end.0 - start.0).abs().max((end.1 - start.1).abs()) * 1.5).ceil() as i32;
     for step in 0..=steps.max(1) {
         let t = step as f32 / steps.max(1) as f32;
         let x = lerp(start.0, end.0, t).round() as i32;
         let y = lerp(start.1, end.1, t).round() as i32;
-        let diameter = thickness * (1.0 - t * 0.62);
+        let diameter = thickness * (1.0 - t * 0.30);
         let radius = (diameter * 0.5).max(0.5);
         let extent = radius.ceil() as i32;
         for dy in -extent..=extent {
             for dx in -extent..=extent {
                 if (dx * dx + dy * dy) as f32 <= radius * radius {
-                    if window_distance(
-                        (x + dx) as f32,
-                        (y + dy) as f32,
-                        width as f32,
-                        height as f32,
-                        time,
-                    ) < 1.0
-                    {
-                        continue;
-                    }
                     let base_color = if dx < 0 {
                         light
                     } else if dx > 0 {
@@ -1953,18 +1799,20 @@ fn draw_petal_sprite(
             let notch = u < 0.20 && ny.abs() < (0.20 - u) * 0.34;
             if (-1.0..=1.0).contains(&nx) && shape < 1.0 && !notch {
                 let edge = smoothstep((1.0 - shape) * 1.3);
-                let mut c = blend(
-                    Rgb(253, 238, 242),
-                    color,
-                    smoothstep(u * 0.86 + edge * 0.14),
-                );
-                if large && edge > 0.72 {
-                    c = blend(c, Rgb(253, 238, 242), 0.62);
+                let highlight_mix = if color_luminance(color) > 150.0 {
+                    0.24
+                } else {
+                    0.04
+                };
+                let petal_light = blend(color, Rgb(253, 238, 242), highlight_mix);
+                let mut c = blend(petal_light, color, smoothstep(u * 0.86 + edge * 0.14));
+                if large && edge > 0.72 && color_luminance(color) > 150.0 {
+                    c = blend(c, petal_light, 0.12);
                 }
                 let vein_center = 0.12 * (u - 0.5) + 0.08 * (u - 0.5).powi(2);
-                let vein = (ny - vein_center).abs() < 0.055 && u > 0.12 && u < 0.92;
+                let vein = (ny - vein_center).abs() < 0.04 && u > 0.12 && u < 0.92;
                 if vein {
-                    c = blend(c, blend(color, Rgb(117, 65, 93), 0.65), 0.72);
+                    c = blend(c, color, 0.24);
                 }
                 put_blended_subpixel(cells, width, height, cx + dx, cy + dy, c, alpha);
             }
@@ -2025,7 +1873,7 @@ mod tests {
         let second = test_theme(120, 36, 11);
         assert_ne!(first.day_phase, second.day_phase);
         assert_ne!(first.day_duration, second.day_duration);
-        assert_ne!(first.branches[2].end, second.branches[2].end);
+        assert_ne!(first.branches[1].end, second.branches[1].end);
         assert_ne!(first.clusters[0].x, second.clusters[0].x);
     }
 
@@ -2063,7 +1911,6 @@ mod tests {
             8.0,
             Rgb(255, 225, 140),
             0.35,
-            0.0,
         );
         let luminance = |color: Rgb| {
             0.2126 * color.0 as f32 + 0.7152 * color.1 as f32 + 0.0722 * color.2 as f32
@@ -2103,11 +1950,11 @@ mod tests {
     }
 
     #[test]
-    fn crescent_moon_has_a_lit_limb_and_shadow_inside_the_sky_window() {
+    fn crescent_moon_has_a_lit_limb_in_the_open_sky() {
         let mut theme = test_theme(120, 36, 73);
         theme.day_phase = 0.82;
         theme.moon_phase = 0.2;
-        let (cx, cy) = window_center(120.0, 36.0, theme.time);
+        let (cx, cy) = celestial_position(theme.day_phase, 120.0, 36.0, theme.time);
         let mut canvas = Canvas::new(120, 36);
         canvas.cells_mut().fill(full_cell(Rgb(7, 13, 31)));
         theme.draw_celestial(canvas.cells_mut(), 120, 36, 1.0, 1.0);
@@ -2356,8 +2203,8 @@ mod tests {
         let mut theme = test_theme(120, 36, 61);
         theme.day_phase = 0.25;
         theme.clouds.truncate(1);
-        theme.clouds[0].x = 0.70;
-        theme.clouds[0].y = 0.20;
+        theme.clouds[0].x = 0.28;
+        theme.clouds[0].y = 0.34;
         theme.clouds[0].rx = 0.10;
         theme.clouds[0].ry = 0.07;
         let background = Rgb(74, 144, 196);
@@ -2399,12 +2246,10 @@ mod tests {
     }
 
     #[test]
-    fn daytime_sun_remains_visible_above_clouds_inside_the_window() {
+    fn daytime_sun_remains_visible_above_clouds_in_the_open_sky() {
         let mut theme = test_theme(120, 36, 63);
         theme.day_phase = 0.0;
-        let (window_x, window_y) = window_center(120.0, 36.0, theme.time);
-        let cx = window_x + 120.0 * 0.055;
-        let cy = window_y;
+        let (cx, cy) = celestial_position(theme.day_phase, 120.0, 36.0, theme.time);
         theme.clouds.truncate(1);
         theme.clouds[0].x = cx / 120.0;
         theme.clouds[0].y = cy / 36.0;
@@ -2420,68 +2265,27 @@ mod tests {
     }
 
     #[test]
-    fn canopy_coverage_preserves_a_sky_window_and_populates_both_corners() {
+    fn canopy_is_a_single_asymmetric_roof_with_open_sky_below_and_left() {
         for seed in [31, 71, 113] {
-            for (width, height, coverage_range, side_minimum) in
-                [(120, 36, 0.38..=0.50, 0.30), (80, 24, 0.35..=0.48, 0.30)]
-            {
+            for (width, height) in [(120, 36), (80, 24)] {
                 let mut theme = test_theme(width, height, seed);
                 theme.day_phase = 0.25;
                 let sky = Rgb(74, 144, 196);
                 let mut canvas = Canvas::new(width, height);
                 canvas.cells_mut().fill(full_cell(sky));
                 theme.draw_canopy(canvas.cells_mut(), width as usize, height as usize);
-                let is_pink = |cell: &Cell| cell.fg != sky || cell.bg != sky;
-                let top_rows = height as usize * 2 / 5;
-                let pink_count = canvas.cells_mut()[..width as usize * top_rows]
-                    .iter()
-                    .filter(|cell| is_pink(cell))
-                    .count();
-                let coverage = pink_count as f32 / (width as usize * top_rows) as f32;
-                assert!(
-                    coverage_range.contains(&coverage),
-                    "{width}x{height} canopy coverage was {:.1}%",
-                    coverage * 100.0
+                let x = (width as f32 * 0.24) as u16;
+                let y = (height as f32 * 0.54) as u16;
+                assert_eq!(canvas.cell(x, y).fg, sky, "left/below sky is open");
+                assert_eq!(
+                    canvas.cell(0, height / 2).fg,
+                    sky,
+                    "the open sky reaches the left edge"
                 );
-
-                let left_side = (0..8.min(height as usize))
-                    .flat_map(|y| (0..width as usize / 4).map(move |x| y * width as usize + x))
-                    .filter(|index| is_pink(&canvas.cells_mut()[*index]))
-                    .count();
-                let right_side = (0..8.min(height as usize))
-                    .flat_map(|y| {
-                        (width as usize * 3 / 4..width as usize)
-                            .map(move |x| y * width as usize + x)
-                    })
-                    .filter(|index| is_pink(&canvas.cells_mut()[*index]))
-                    .count();
-                let side_area = (8.min(height as usize) * (width as usize / 4)) as f32;
-                assert!(
-                    left_side as f32 / side_area >= side_minimum,
-                    "{width}x{height} left roof coverage {:.1}%",
-                    left_side as f32 / side_area * 100.0
-                );
-                assert!(
-                    right_side as f32 / side_area >= side_minimum,
-                    "{width}x{height} right roof coverage {:.1}%",
-                    right_side as f32 / side_area * 100.0
-                );
-
-                let (cx, cy) = window_center(width as f32, height as f32, theme.time);
-                let window_width = if width == 120 { 24 } else { 16 };
-                let window_height = if width == 120 { 5 } else { 4 };
-                for y in
-                    cy.floor() as i32 - window_height / 2..=cy.ceil() as i32 + window_height / 2
-                {
-                    for x in
-                        cx.floor() as i32 - window_width / 2..=cx.ceil() as i32 + window_width / 2
-                    {
-                        assert!(
-                            canvas.cell(x as u16, y as u16).fg == sky,
-                            "canopy closed window at ({x},{y}) for {width}x{height}"
-                        );
-                    }
-                }
+                assert!((0..height as usize / 4).all(|row| {
+                    (0..width as usize * 42 / 100)
+                        .all(|col| canvas.cells_mut()[row * width as usize + col].fg == sky)
+                }));
             }
         }
     }
@@ -2548,18 +2352,10 @@ mod tests {
                 let mut queue = std::collections::VecDeque::from([start]);
                 empty_seen[start] = true;
                 let mut reaches_edge = false;
-                let mut touches_window = false;
                 while let Some(index) = queue.pop_front() {
                     let x = index % width;
                     let y = index / width;
                     reaches_edge |= x == 0 || y == 0 || x + 1 == width || y + 1 == height;
-                    touches_window |= window_distance(
-                        x as f32,
-                        y as f32,
-                        width as f32,
-                        height as f32,
-                        theme.time,
-                    ) < 1.0;
                     for (nx, ny) in [
                         (x as i32 - 1, y as i32),
                         (x as i32 + 1, y as i32),
@@ -2577,8 +2373,8 @@ mod tests {
                     }
                 }
                 assert!(
-                    reaches_edge || touches_window,
-                    "seed {seed} has enclosed sky outside the window near ({},{})",
+                    reaches_edge,
+                    "seed {seed} has enclosed sky near ({},{})",
                     start % width,
                     start / width
                 );
@@ -2587,45 +2383,19 @@ mod tests {
     }
 
     #[test]
-    fn canopy_clusters_form_edge_or_branch_anchored_components() {
+    fn every_blossom_cluster_is_attached_to_a_branch() {
         for seed in [31, 71, 113] {
             let theme = test_theme(120, 36, seed);
-            let clusters = &theme.clusters;
-            let mut visited = vec![false; clusters.len()];
-            for start in 0..clusters.len() {
-                if visited[start] {
-                    continue;
-                }
-                let mut stack = vec![start];
-                visited[start] = true;
-                let mut anchored = false;
-                while let Some(index) = stack.pop() {
-                    let cluster = clusters[index];
-                    anchored |= cluster.x - cluster.rx <= 0.0
-                        || cluster.x + cluster.rx >= 120.0
-                        || cluster.y - cluster.ry <= 0.0
-                        || cluster.y + cluster.ry >= 36.0
-                        || theme.branches.iter().any(|branch| {
-                            let dx = (branch.end.0 - cluster.x) / cluster.rx.max(1.0);
-                            let dy = (branch.end.1 - cluster.y) / cluster.ry.max(1.0);
-                            dx * dx + dy * dy <= 1.0
-                        });
-                    for next in 0..clusters.len() {
-                        if visited[next] {
-                            continue;
-                        }
-                        let other = clusters[next];
-                        let dx = (cluster.x - other.x) / (cluster.rx + other.rx).max(1.0);
-                        let dy = (cluster.y - other.y) / (cluster.ry + other.ry).max(1.0);
-                        if dx * dx + dy * dy <= 1.0 {
-                            visited[next] = true;
-                            stack.push(next);
-                        }
-                    }
-                }
+            assert!(!theme.clusters.is_empty());
+            for cluster in &theme.clusters {
+                let nearest = theme
+                    .branches
+                    .iter()
+                    .map(|branch| point_segment_distance((cluster.x, cluster.y), branch))
+                    .fold(f32::INFINITY, f32::min);
                 assert!(
-                    anchored,
-                    "seed {seed} has a blossom cluster group isolated from branches and edges"
+                    nearest <= 0.1,
+                    "cluster is {nearest:.2} cells from its branch"
                 );
             }
         }
@@ -2712,6 +2482,16 @@ mod tests {
         assert!(bark_tones.len() >= 4, "bark needs visible texture tones");
         let compact = test_theme(80, 24, 47);
         assert!((5.0..=7.0).contains(&compact.branches[0].width));
+        for pair in theme.branches[..4].windows(2) {
+            assert!(distance(pair[0].end, pair[1].start) <= 0.01);
+            assert!((0.66..=0.74).contains(&(pair[1].width / pair[0].width)));
+        }
+        assert!(canopy_contains(
+            theme.branches[3].end.0,
+            theme.branches[3].end.1,
+            120.0,
+            36.0
+        ));
     }
 
     #[test]
@@ -2731,6 +2511,29 @@ mod tests {
         assert!((rainy.0 as i16 - rainy.1 as i16).abs() < 40);
 
         let base = Rgb(30, 40, 50);
+        for shade in [night, rainy] {
+            let mut dark_canvas = Canvas::new(120, 36);
+            dark_canvas.cells_mut().fill(full_cell(base));
+            draw_petal_sprite(
+                dark_canvas.cells_mut(),
+                120,
+                36,
+                60,
+                18,
+                9,
+                5,
+                0.2,
+                shade,
+                true,
+                1.0,
+            );
+            assert!(dark_canvas.cells_mut().iter().all(|cell| {
+                let changed = cell.fg != base || cell.bg != base;
+                !changed
+                    || color_luminance(cell.fg).max(color_luminance(cell.bg))
+                        <= luminance(day) * 0.60 + 1.0
+            }));
+        }
         let mut canvas = Canvas::new(120, 36);
         canvas.cells_mut().fill(full_cell(base));
         draw_petal_sprite(

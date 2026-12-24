@@ -43,7 +43,7 @@ O `exec` evita deixar um shell extra por trás do compositor; o shell filho do P
 | `space` | Espaço profundo com nebulosas, galáxias, estrelas, planetas, sistemas solares, naves e meteoros. |
 | `aurora` | Faixas animadas de luz polar em tons de teal, esmeralda e violeta. |
 | `ocean` | Fundo marinho em camadas com leito, cardumes, bolhas, tubarões e fauna tropical. |
-| `sakura` | Sob uma copa-teto de cerejeira conectada, com janela de céu, ciclo dia/noite, pétalas em perspectiva, vento e chuva que respinga e escorre pela lente. |
+| `sakura` | Sob uma copa assimétrica de cerejeira que nasce do tronco à direita, com céu aberto à esquerda e abaixo, ciclo dia/noite, pétalas em perspectiva, vento e chuva na lente. |
 
 ## Argumentos e atalhos
 
@@ -55,7 +55,7 @@ space-terminal --list
 space-terminal --help
 ```
 
-- `--theme <id>` inicia com `space` (padrão), `aurora`, `ocean` ou `sakura`; Sakura percorre um ciclo contínuo de manhã, dia, entardecer e noite.
+- `--theme <id>` inicia com `space` (padrão), `aurora`, `ocean` ou `sakura`; Sakura percorre um ciclo contínuo de manhã, dia, entardecer e noite, sob uma copa conectada que deixa o céu aberto à esquerda e abaixo.
 - `--list` mostra os temas registrados e encerra.
 - `--fps <valor>` configura a taxa em foco, de 1 a 120 FPS (padrão: 30). Em abas sem foco, o runtime reduz a animação para economizar recursos.
 - `Alt+T` troca para o próximo tema sem reiniciar o shell.

@@ -33,7 +33,7 @@ const AVAILABLE_THEMES: [ThemeMetadata; 4] = [
         id: "sakura",
         name: "Sakura",
         description:
-            "A connected cherry-blossom canopy above an open day-night sky, with depth-tinted petals, volumetric clouds, gusts, and rain splashing and running down the lens.",
+            "An asymmetric cherry-blossom roof growing from a right-side trunk, leaving open sky to the left and below through a day-night cycle, with depth-tinted petals, volumetric clouds, gusts, and rain on the lens.",
     },
 ];
 
