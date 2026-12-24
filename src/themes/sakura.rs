@@ -165,7 +165,8 @@ impl SakuraTheme {
         theme.generate_tree();
         theme.generate_sky();
         for _ in 0..petal_count {
-            theme.petals.push(theme.spawn_petal());
+            let petal = theme.spawn_petal();
+            theme.petals.push(petal);
         }
         for _ in 0..rain_count {
             theme.raindrops.push(Raindrop {
@@ -446,7 +447,8 @@ impl Theme for SakuraTheme {
         let desired_petals = (width as usize * height as usize / 100).clamp(12, 600);
         self.petals.truncate(desired_petals);
         while self.petals.len() < desired_petals {
-            self.petals.push(self.spawn_petal());
+            let petal = self.spawn_petal();
+            self.petals.push(petal);
         }
         self.stuck.truncate(self.stuck_limit());
         let desired_rain = (width as usize * height as usize / 18).clamp(40, 1_500);
@@ -476,11 +478,13 @@ impl Theme for SakuraTheme {
                 self.gust_duration = self.rng.gen_range(3.0..7.0);
                 self.gust_timer = self.rng.gen_range(15.0..45.0);
                 self.gust_strength = 1.0;
-                self.detach_stuck(self.rng.gen_range(0.5..0.8));
+                let detach_fraction = self.rng.gen_range(0.5..0.8);
+                self.detach_stuck(detach_fraction);
                 let burst = self.rng.gen_range(2..=7);
                 for _ in 0..burst {
                     if self.petals.len() < self.width as usize * self.height as usize / 3 {
-                        self.petals.push(self.spawn_petal());
+                        let petal = self.spawn_petal();
+                        self.petals.push(petal);
                     }
                 }
             }
@@ -532,7 +536,8 @@ impl Theme for SakuraTheme {
             if petal.z <= 0.0 || petal.y > h + 2.0 || petal.x < -3.0 || petal.x > w + 3.0 {
                 self.try_stick_petal(petal.x, petal.y.min(h - 1.0));
                 self.petals.swap_remove(index);
-                self.petals.push(self.spawn_petal());
+                let replacement = self.spawn_petal();
+                self.petals.push(replacement);
             } else {
                 index += 1;
             }
@@ -541,7 +546,8 @@ impl Theme for SakuraTheme {
         if self.rng.gen_bool(spawn_rate.min(0.95) as f64)
             && self.petals.len() < (w * h / 3.0).max(12.0) as usize
         {
-            self.petals.push(self.spawn_petal());
+            let petal = self.spawn_petal();
+            self.petals.push(petal);
         }
 
         for petal in &mut self.stuck {
@@ -584,8 +590,6 @@ impl Theme for SakuraTheme {
         }
         let width = self.width as usize;
         let height = self.height as usize;
-        let w = width as f32;
-        let h = height as f32;
         let (sky_top, sky_horizon, night, evening) = self.palette();
         let rain_shade = 1.0 - self.wetness * 0.48;
         let cells = canvas.cells_mut();
