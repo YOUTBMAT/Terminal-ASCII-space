@@ -33,7 +33,7 @@ const AVAILABLE_THEMES: [ThemeMetadata; 4] = [
         id: "sakura",
         name: "Sakura",
         description:
-            "Yozakura beneath a dusky night sky, with drifting petals, gusts, and occasional rain.",
+            "A living cherry tree beneath a changing day-and-night sky, with drifting petals, wind, and seasonal rain.",
     },
 ];
 
