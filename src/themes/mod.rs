@@ -33,7 +33,7 @@ const AVAILABLE_THEMES: [ThemeMetadata; 4] = [
         id: "sakura",
         name: "Sakura",
         description:
-            "An asymmetric cherry-blossom roof growing from a right-side trunk, leaving open sky to the left and below through a day-night cycle, with depth-tinted petals, volumetric clouds, gusts, and rain on the lens.",
+            "An asymmetric cherry-blossom roof extending across the upper edge from a right-side trunk, with open sky below and left through a continuous morning-to-night cycle, depth-tinted petals, gusts, clouds, and rain on the lens.",
     },
 ];
 

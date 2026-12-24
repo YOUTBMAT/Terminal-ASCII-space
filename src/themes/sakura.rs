@@ -15,6 +15,7 @@ const NIGHT_BOTTOM: Rgb = Rgb(22, 33, 61);
 struct Branch {
     start: (f32, f32),
     end: (f32, f32),
+    parent: Option<usize>,
     width: f32,
     depth: f32,
     tone: f32,
@@ -144,6 +145,11 @@ impl SakuraTheme {
         Self::with_rng(width, height, StdRng::from_entropy())
     }
 
+    #[cfg(test)]
+    fn with_seed(width: u16, height: u16, seed: u64) -> Self {
+        Self::with_rng(width, height, StdRng::seed_from_u64(seed))
+    }
+
     fn with_rng(width: u16, height: u16, mut rng: StdRng) -> Self {
         let area = width as usize * height as usize;
         let petal_count = (area / 95).clamp(24, 38);
@@ -229,6 +235,7 @@ impl SakuraTheme {
             self.branches.push(Branch {
                 start: points[index],
                 end: points[index + 1],
+                parent: index.checked_sub(1),
                 width: trunk_width * 0.70_f32.powi(index as i32),
                 depth: 0.16 + index as f32 * 0.12,
                 tone: trunk_tone,
@@ -236,14 +243,25 @@ impl SakuraTheme {
         }
 
         let mut primary_segments = Vec::new();
-        let primary_count = self.rng.gen_range(3..=4);
+        let primary_count = 3;
         for index in 0..primary_count {
             let t =
                 0.30 + (index as f32 + self.rng.gen_range(0.2..0.8)) / primary_count as f32 * 0.55;
-            let (root, root_width) = point_on_trunk(&points, trunk_width, t);
+            let (root, root_width, trunk_index) = point_on_trunk(&points, trunk_width, t);
+            let left_extension = index == 0;
             let target = canopy_point(
-                root.0 - self.rng.gen_range(0.10..0.28) * w,
-                root.1 - self.rng.gen_range(0.13..0.30) * h,
+                root.0
+                    - if left_extension {
+                        self.rng.gen_range(0.43..0.56) * w
+                    } else {
+                        self.rng.gen_range(0.10..0.28) * w
+                    },
+                root.1
+                    - if left_extension {
+                        self.rng.gen_range(0.30..0.46) * h
+                    } else {
+                        self.rng.gen_range(0.13..0.30) * h
+                    },
                 w,
                 h,
             );
@@ -254,71 +272,92 @@ impl SakuraTheme {
                 h,
             );
             let tone = self.rng.gen_range(0.28..0.82);
-            let first_width = root_width * self.rng.gen_range(0.32..0.42);
-            self.branches.push(Branch {
-                start: root,
-                end: bend,
-                width: first_width,
-                depth: 0.55,
-                tone,
-            });
-            self.branches.push(Branch {
-                start: bend,
-                end: target,
-                width: first_width * 0.76,
-                depth: 0.68,
-                tone,
-            });
+            let first_width = root_width * self.rng.gen_range(0.18..0.25);
+            if left_extension {
+                let first_index = self.branches.len();
+                self.branches.push(Branch {
+                    start: root,
+                    end: bend,
+                    parent: Some(trunk_index),
+                    width: first_width,
+                    depth: 0.55,
+                    tone,
+                });
+                self.branches.push(Branch {
+                    start: bend,
+                    end: target,
+                    parent: Some(first_index),
+                    width: first_width * 0.55,
+                    depth: 0.68,
+                    tone,
+                });
+            } else {
+                self.branches.push(Branch {
+                    start: root,
+                    end: target,
+                    parent: Some(trunk_index),
+                    width: first_width,
+                    depth: 0.68,
+                    tone,
+                });
+            }
             primary_segments.push(self.branches.len() - 1);
         }
 
         let mut secondary_segments = Vec::new();
-        let secondary_count = self.rng.gen_range(8..=10);
+        let secondary_count = self.rng.gen_range(6..=8);
         for _ in 0..secondary_count {
             let parent_index = primary_segments[self.rng.gen_range(0..primary_segments.len())];
             let parent = self.branches[parent_index];
-            let t = self.rng.gen_range(0.25..0.82);
+            let t = self.rng.gen_range(0.48..0.94);
             let root = (
                 lerp(parent.start.0, parent.end.0, t),
                 lerp(parent.start.1, parent.end.1, t),
             );
-            let target = canopy_point(
-                root.0 + self.rng.gen_range(-0.13..0.07) * w,
-                root.1 - self.rng.gen_range(0.08..0.18) * h,
+            let target = angled_branch_tip(
+                root,
+                parent,
+                self.rng.gen_range(0.09..0.17) * h,
+                &mut self.rng,
                 w,
                 h,
             );
-            let width = (parent.width * self.rng.gen_range(0.32..0.43)).max(0.75);
+            let width = (parent.width * self.rng.gen_range(0.22..0.34)).max(0.70);
             let tone = self.rng.gen_range(0.24..0.86);
+            let branch_index = self.branches.len();
             self.branches.push(Branch {
                 start: root,
                 end: target,
+                parent: Some(parent_index),
                 width,
                 depth: 0.76,
                 tone,
             });
-            secondary_segments.push(self.branches.len() - 1);
+            secondary_segments.push(branch_index);
         }
 
-        let fine_count = self.rng.gen_range(5..=7);
+        let fine_count = self.rng.gen_range(4..=5);
         for _ in 0..fine_count {
             let parent_index = secondary_segments[self.rng.gen_range(0..secondary_segments.len())];
             let parent = self.branches[parent_index];
-            let t = self.rng.gen_range(0.34..0.86);
+            let t = self.rng.gen_range(0.52..0.94);
             let root = (
                 lerp(parent.start.0, parent.end.0, t),
                 lerp(parent.start.1, parent.end.1, t),
             );
-            let target = canopy_point(
-                root.0 + self.rng.gen_range(-0.08..0.08) * w,
-                root.1 - self.rng.gen_range(0.04..0.11) * h,
+            let target = angled_branch_tip(
+                root,
+                parent,
+                self.rng.gen_range(0.04..0.09) * h,
+                &mut self.rng,
                 w,
                 h,
             );
             self.branches.push(Branch {
                 start: root,
                 end: target,
-                width: (parent.width * self.rng.gen_range(0.36..0.52)).max(0.65),
+                parent: Some(parent_index),
+                width: (parent.width * self.rng.gen_range(0.25..0.40)).max(0.55),
                 depth: 0.88,
                 tone: self.rng.gen_range(0.30..0.90),
             });
@@ -386,7 +425,7 @@ impl SakuraTheme {
         self.stars.clear();
         let width = self.width.max(1) as f32;
         let height = self.height.max(1) as f32;
-        for _ in 0..self.rng.gen_range(4..=8) {
+        for _ in 0..self.rng.gen_range(3..=5) {
             let mut point = (width * 0.28, height * 0.30);
             for _ in 0..32 {
                 let candidate = (
@@ -409,13 +448,14 @@ impl SakuraTheme {
                 seed: self.rng.gen(),
             });
         }
-        for _ in 0..self.rng.gen_range(70..=150) {
-            let glyph = match self.rng.gen_range(0..20) {
-                0..=4 => '·',
-                5..=10 => '˙',
-                11..=15 => '⠁',
-                16..=19 => '✦',
-                _ => '·',
+        let star_count = self.rng.gen_range(70..=130);
+        let mut sparkle_count = 0;
+        for _ in 0..star_count {
+            let glyph = if sparkle_count < 5 && self.rng.gen_bool(0.04) {
+                sparkle_count += 1;
+                '✦'
+            } else {
+                ['·', '.', '+'][self.rng.gen_range(0..3)]
             };
             let mut point = (width * 0.24, height * 0.38);
             for _ in 0..32 {
@@ -539,7 +579,15 @@ impl SakuraTheme {
         if self.width < 100 {
             2
         } else {
-            5
+            3
+        }
+    }
+
+    fn flying_large_limit(&self) -> usize {
+        if self.width < 100 {
+            2
+        } else {
+            4
         }
     }
 
@@ -599,7 +647,10 @@ impl SakuraTheme {
         let night = Rgb(122, 90, 130);
         let warm = blend(day, evening, evening_warmth(self.day_phase));
         let color = blend(warm, night, self.night_factor());
-        blend(color, Rgb(92, 104, 119), self.wetness * 0.92)
+        let rain_day = Rgb(126, 90, 108);
+        let rain_night = Rgb(90, 61, 82);
+        let rain_color = blend(rain_day, rain_night, self.night_factor());
+        blend(color, rain_color, self.wetness * 0.92)
     }
 
     fn wind(&self) -> f32 {
@@ -956,12 +1007,15 @@ impl SakuraTheme {
     fn draw_clouds(&self, cells: &mut [Cell], width: usize, height: usize) {
         let night = self.night_factor();
         let evening = self.day_phase > 0.30 && self.day_phase < 0.63;
+        let (celestial_x, celestial_y) =
+            celestial_position(self.day_phase, width as f32, height as f32, self.time);
+        let celestial_clearance = (width.min(height) as f32 / 12.0).clamp(2.5, 3.5) + 1.0;
         for cloud in &self.clouds {
             let cx = cloud.x * width as f32;
             let cy = cloud.y * height as f32;
             let rx = cloud.rx * width as f32;
             let ry = cloud.ry * height as f32;
-            let lobe_count = 5 + cloud.seed as usize % 5;
+            let lobe_count = 3 + cloud.seed as usize % 3;
             let (light, shadow) = if evening {
                 (Rgb(246, 193, 168), Rgb(201, 138, 168))
             } else {
@@ -992,8 +1046,8 @@ impl SakuraTheme {
                         let ny = (y as f32 - lobe_cy) / lobe_ry.max(1.0);
                         let noise =
                             value_noise(self.noise_seed ^ seed, x as f32 / 3.0, y as f32 / 3.0);
-                        let distance = nx * nx + ny * ny + (noise - 0.5) * 0.10;
-                        let alpha = smoothstep((1.0 - distance) * 4.0) * 0.68;
+                        let shape_distance = nx * nx + ny * ny + (noise - 0.5) * 0.10;
+                        let alpha = smoothstep((1.0 - shape_distance) * 4.0) * 0.68;
                         if alpha <= 0.02 {
                             continue;
                         }
@@ -1004,6 +1058,8 @@ impl SakuraTheme {
                         if canopy_contains(x as f32, y as f32, width as f32, height as f32)
                             || (x < (width as f32 * 0.45) as i32
                                 && y < (height as f32 * 0.25) as i32)
+                            || distance((x as f32, y as f32), (celestial_x, celestial_y))
+                                < celestial_clearance
                         {
                             continue;
                         }
@@ -1016,15 +1072,18 @@ impl SakuraTheme {
 
     fn draw_branches(&self, cells: &mut [Cell], width: usize, height: usize) {
         let night = self.night_factor();
-        let light = blend(Rgb(90, 64, 56), Rgb(58, 44, 51), night);
-        let middle = blend(Rgb(61, 43, 43), Rgb(42, 32, 38), night);
-        let shadow = blend(Rgb(42, 30, 34), Rgb(23, 18, 24), night);
+        let light = blend(Rgb(127, 87, 96), Rgb(90, 64, 82), night);
+        let middle = blend(Rgb(92, 61, 69), Rgb(62, 43, 56), night);
+        let shadow = blend(Rgb(61, 40, 46), Rgb(38, 26, 34), night);
         let wind = self.wind();
         for branch in &self.branches {
-            if branch.depth > 0.80 {
+            if branch.depth > 0.90 {
                 continue;
             }
-            let sway = wind * (1.0 - branch.depth) * 0.38;
+            let parent_depth = branch
+                .parent
+                .map_or(branch.depth, |parent| self.branches[parent].depth);
+            let sway = wind * (1.0 - parent_depth * 0.5 - branch.depth * 0.5) * 0.38;
             draw_thick_branch(
                 cells,
                 width,
@@ -1050,23 +1109,26 @@ impl SakuraTheme {
                 let x_f = x as f32;
                 let y_f = y as f32;
                 let tree_x = x_f - sway;
-                if !canopy_visual_contains(tree_x, y_f, w, h, self.noise_seed)
-                    || (x_f < w * 0.45 && y_f < h * 0.25)
-                {
+                if !canopy_visual_contains(tree_x, y_f, w, h, self.noise_seed) {
                     continue;
                 }
-                let canopy_depth = ((tree_x / w - 0.46) / 0.54).clamp(0.0, 1.0);
+                let canopy_depth = ((tree_x / w - 0.16) / 0.84).clamp(0.0, 1.0);
                 let distance_noise =
-                    value_noise(self.noise_seed ^ 0xbb67_ae85, tree_x / 7.0, y_f / 4.0);
-                let tone = (0.28 + canopy_depth * 0.24 + distance_noise * 0.34).clamp(0.0, 1.0);
+                    value_noise(self.noise_seed ^ 0xbb67_ae85, tree_x / 4.5, y_f / 2.2);
+                let grain = hash01(self.noise_seed ^ 0x3c6e_f372, x as i32, y as i32);
+                let tone =
+                    (0.28 + canopy_depth * 0.24 + distance_noise * 0.30 + (grain - 0.5) * 0.14)
+                        .clamp(0.0, 1.0);
                 let depth = (0.18 + y_f / h * 0.78).clamp(0.15, 0.96);
                 let top_tone = (tone + 0.035).clamp(0.0, 1.0);
                 let bottom_tone = (tone - 0.035).clamp(0.0, 1.0);
                 let top = blossom_color(top_tone, depth, night, self.day_phase);
                 let bottom = blossom_color(bottom_tone, depth, night, self.day_phase);
                 let cell = &mut cells[y * width + x];
-                let top = blend(cell.fg, top, 0.77);
-                let bottom = blend(cell.bg, bottom, 0.77);
+                let prompt_area = x_f < w * 0.45 && y_f < h * 0.25;
+                let canopy_alpha = if prompt_area { 0.16 } else { 0.77 };
+                let top = blend(cell.fg, top, canopy_alpha);
+                let bottom = blend(cell.bg, bottom, canopy_alpha);
                 cell.ch = '▀';
                 cell.fg = top;
                 cell.bg = bottom;
@@ -1172,29 +1234,43 @@ impl SakuraTheme {
     fn draw_petals(&self, cells: &mut [Cell], width: usize, height: usize) {
         let color = self.petal_color();
         let wind_rotation = (self.wind() * 0.16).clamp(-0.7, 0.7);
+        let (celestial_x, celestial_y) =
+            celestial_position(self.day_phase, width as f32, height as f32, self.time);
+        let mut tiny_count = 0;
+        let mut large_count = 0;
         for petal in &self.petals {
-            let scale = 1.0 / (petal.z * 0.92 + 0.08);
-            let w = if petal.z > 0.62 {
-                1
+            let compact = width < 100;
+            let mut is_large = false;
+            let (w, h) = if petal.z > 0.62 {
+                if tiny_count >= if compact { 8 } else { 12 } {
+                    continue;
+                }
+                tiny_count += 1;
+                (1, 1)
             } else if petal.z > 0.30 {
-                4
-            } else if petal.z > 0.14 {
-                6
+                (
+                    if compact { 2 } else { 3 },
+                    if petal.z > 0.46 { 1 } else { 2 },
+                )
             } else {
-                9
-            };
-            let h = if petal.z > 0.62 {
-                1
-            } else if petal.z > 0.30 {
-                2
-            } else if petal.z > 0.14 {
-                4
-            } else {
-                5
+                if large_count >= self.flying_large_limit() {
+                    continue;
+                }
+                is_large = true;
+                (if compact { 3 } else { 5 }, if compact { 2 } else { 3 })
             };
             let cx = petal.x.round() as i32;
             let cy = petal.y.round() as i32;
-            let rotation = (petal.rotation * 0.15 + wind_rotation).clamp(-0.70, 0.70);
+            let rotation = (petal.rotation * 0.32
+                + wind_rotation
+                + self.gust_strength * 0.20 * self.wind_direction)
+                .clamp(-1.0, 1.0);
+            if w >= 4 && distance((cx as f32, cy as f32), (celestial_x, celestial_y)) < 6.0 {
+                continue;
+            }
+            if is_large {
+                large_count += 1;
+            }
             if petal.z > 0.62 {
                 put_cell(
                     cells,
@@ -1202,7 +1278,7 @@ impl SakuraTheme {
                     height,
                     cx,
                     cy,
-                    ['·', '˙', ',', '⠁'][((petal.rotation.abs() * 4.0) as usize) % 4],
+                    ['·', '.', '+'][((petal.rotation.abs() * 3.0) as usize) % 3],
                     color,
                 );
             } else {
@@ -1216,7 +1292,7 @@ impl SakuraTheme {
                     h.max(1),
                     rotation,
                     color,
-                    scale > 4.0,
+                    w >= 4,
                     (1.0 - petal.z * 0.15).clamp(0.65, 1.0),
                 );
             }
@@ -1231,8 +1307,8 @@ impl SakuraTheme {
                 height,
                 x,
                 y,
-                if width < 100 { 7 } else { 9 },
-                if width < 100 { 4 } else { 5 },
+                if width < 100 { 4 } else { 6 },
+                if width < 100 { 2 } else { 3 },
                 (petal.rotation * 0.15 + wind_rotation).clamp(-0.70, 0.70),
                 color,
                 true,
@@ -1270,30 +1346,6 @@ impl SakuraTheme {
                     );
                 }
             }
-
-            let center_alpha = (0.94 * (1.0 - progress * 0.48) * fade).clamp(0.48, 0.94);
-            for dy in -1..=0 {
-                for dx in -1..=0 {
-                    put_contrast_subpixel(
-                        cells,
-                        width,
-                        height,
-                        splash.x.round() as i32 + dx,
-                        splash.y.round() as i32 + dy,
-                        38,
-                        center_alpha,
-                    );
-                }
-            }
-            put_contrast_subpixel(
-                cells,
-                width,
-                height,
-                splash.x.round() as i32 - 1,
-                splash.y.round() as i32 - 1,
-                42,
-                center_alpha,
-            );
 
             for satellite in 0..splash.satellites {
                 let seed = splash.seed as u64;
@@ -1399,12 +1451,12 @@ fn blossom_color(noise: f32, depth: f32, night: f32, phase: f32) -> Rgb {
 }
 
 fn canopy_left_edge(y: f32, width: f32, height: f32) -> f32 {
-    width * (0.46 + 0.14 * (y / height.max(1.0)).clamp(0.0, 1.0))
+    width * (0.16 + 0.32 * (y / height.max(1.0)).clamp(0.0, 1.0))
 }
 
 fn canopy_bottom_edge(x: f32, width: f32, height: f32) -> f32 {
-    let progress = ((x / width.max(1.0) - 0.46) / 0.54).clamp(0.0, 1.0);
-    height * (0.08 + 0.54 * progress.powf(1.4))
+    let progress = ((x / width.max(1.0) - 0.16) / 0.84).clamp(0.0, 1.0);
+    height * (0.055 + 0.285 * progress.powf(0.75))
 }
 
 fn canopy_contains(x: f32, y: f32, width: f32, height: f32) -> bool {
@@ -1413,14 +1465,15 @@ fn canopy_contains(x: f32, y: f32, width: f32, height: f32) -> bool {
 
 fn canopy_visual_contains(x: f32, y: f32, width: f32, height: f32, seed: u64) -> bool {
     let left_noise = (value_noise(seed ^ 0x3c6e_f372, 0.0, y / 3.5) - 0.5) * 1.8;
+    let top_edge = height * (0.005 + value_noise(seed ^ 0xa54f_f53a, x / 9.0, 0.0) * 0.055);
     let bottom_noise = (value_noise(seed ^ 0xbb67_ae85, x / 4.0, 0.0) - 0.5) * 3.2;
     x >= canopy_left_edge(y, width, height) + left_noise
-        && y >= 0.0
+        && y >= top_edge
         && y <= canopy_bottom_edge(x, width, height) + bottom_noise
 }
 
 fn canopy_point(mut x: f32, mut y: f32, width: f32, height: f32) -> (f32, f32) {
-    y = y.clamp(0.0, height * 0.60);
+    y = y.clamp(0.0, height * 0.36);
     for _ in 0..4 {
         let max_x = (width * 0.995).max(0.0);
         let min_x = (canopy_left_edge(y, width, height) + 0.5).min(max_x);
@@ -1430,7 +1483,7 @@ fn canopy_point(mut x: f32, mut y: f32, width: f32, height: f32) -> (f32, f32) {
     (x, y)
 }
 
-fn point_on_trunk(points: &[(f32, f32)], width: f32, t: f32) -> ((f32, f32), f32) {
+fn point_on_trunk(points: &[(f32, f32)], width: f32, t: f32) -> ((f32, f32), f32, usize) {
     let progress = t.clamp(0.0, 0.9999) * (points.len() - 1) as f32;
     let index = progress.floor() as usize;
     let local = progress - index as f32;
@@ -1440,7 +1493,34 @@ fn point_on_trunk(points: &[(f32, f32)], width: f32, t: f32) -> ((f32, f32), f32
             lerp(points[index].1, points[index + 1].1, local),
         ),
         width * 0.70_f32.powi(index as i32),
+        index,
     )
+}
+
+fn angled_branch_tip<R: Rng + ?Sized>(
+    root: (f32, f32),
+    parent: Branch,
+    length: f32,
+    rng: &mut R,
+    width: f32,
+    height: f32,
+) -> (f32, f32) {
+    let parent_angle = (parent.end.1 - parent.start.1).atan2(parent.end.0 - parent.start.0);
+    let mut fallback = root;
+    for _ in 0..32 {
+        let offset = rng.gen_range(25.0_f32..50.0).to_radians();
+        let sign = if rng.gen_bool(0.5) { 1.0 } else { -1.0 };
+        let angle = parent_angle + sign * offset;
+        if angle.sin() >= -0.15 {
+            continue;
+        }
+        let target = (root.0 + angle.cos() * length, root.1 + angle.sin() * length);
+        fallback = target;
+        if canopy_contains(target.0, target.1, width, height) {
+            return target;
+        }
+    }
+    canopy_point(fallback.0, fallback.1, width, height)
 }
 
 fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
@@ -1474,7 +1554,7 @@ fn prompt_veil(x: f32, y: f32, width: f32, height: f32) -> f32 {
     let ny = y / height;
     let fx = smoothstep((0.50 - nx) / 0.15);
     let fy = smoothstep((0.31 - ny) / 0.14);
-    0.34 * fx * fy
+    0.58 * fx * fy
 }
 
 fn smoothstep(value: f32) -> f32 {
@@ -1718,11 +1798,14 @@ fn draw_thick_branch(
         let x = lerp(start.0, end.0, t).round() as i32;
         let y = lerp(start.1, end.1, t).round() as i32;
         let diameter = thickness * (1.0 - t * 0.30);
-        let radius = (diameter * 0.5).max(0.5);
-        let extent = radius.ceil() as i32;
-        for dy in -extent..=extent {
-            for dx in -extent..=extent {
-                if (dx * dx + dy * dy) as f32 <= radius * radius {
+        let radius_x = (diameter * 0.5).max(0.5);
+        let radius_y = (diameter * 0.28).max(0.45);
+        let extent_x = radius_x.ceil() as i32;
+        let extent_y = radius_y.ceil() as i32;
+        for dy in -extent_y..=extent_y {
+            for dx in -extent_x..=extent_x {
+                let radial = (dx as f32 / radius_x).powi(2) + (dy as f32 / radius_y).powi(2);
+                if radial <= 1.0 {
                     let base_color = if dx < 0 {
                         light
                     } else if dx > 0 {
@@ -1805,7 +1888,7 @@ fn draw_petal_sprite(
                     0.04
                 };
                 let petal_light = blend(color, Rgb(253, 238, 242), highlight_mix);
-                let mut c = blend(petal_light, color, smoothstep(u * 0.86 + edge * 0.14));
+                let mut c = blend(color, petal_light, smoothstep(u * 0.86 + edge * 0.14));
                 if large && edge > 0.72 && color_luminance(color) > 150.0 {
                     c = blend(c, petal_light, 0.12);
                 }
@@ -1837,7 +1920,7 @@ mod tests {
     use super::*;
 
     fn test_theme(width: u16, height: u16, seed: u64) -> SakuraTheme {
-        SakuraTheme::with_rng(width, height, StdRng::seed_from_u64(seed))
+        SakuraTheme::with_seed(width, height, seed)
     }
 
     fn canopy_mask(theme: &SakuraTheme, width: usize, height: usize, sky: Rgb) -> Vec<bool> {
@@ -1884,7 +1967,7 @@ mod tests {
         let mut canvas = Canvas::new(120, 36);
         theme.draw_stars(canvas.cells_mut(), 120, 36, 0.0);
         assert!(canvas.cells_mut().iter().all(|cell| {
-            cell.ch != '·' && cell.ch != '˙' && cell.ch != '⠁' && cell.ch != '✦'
+            cell.ch != '·' && cell.ch != '.' && cell.ch != '+' && cell.ch != '✦'
         }));
 
         theme.day_phase = 0.82;
@@ -1894,7 +1977,11 @@ mod tests {
         assert!(canvas
             .cells_mut()
             .iter()
-            .all(|cell| { !matches!(cell.ch, '·' | '˙' | '⠁' | '✦') || clear(cell.fg) }));
+            .all(|cell| { !matches!(cell.ch, '·' | '.' | '+' | '✦') || clear(cell.fg) }));
+        assert!(theme
+            .stars
+            .iter()
+            .all(|star| matches!(star.glyph, '·' | '.' | '+' | '✦')));
     }
 
     #[test]
@@ -2141,10 +2228,7 @@ mod tests {
             (color_luminance(canvas.cell(60, 16).fg) - color_luminance(background)).abs();
         let ring_delta =
             (color_luminance(canvas.cell(62, 16).fg) - color_luminance(background)).abs();
-        assert!(
-            center_delta >= 35.0,
-            "splash center contrast was {center_delta}"
-        );
+        assert!(center_delta < 20.0, "splash center should remain hollow");
         assert!(ring_delta >= 20.0, "splash ring contrast was {ring_delta}");
         let satellite_count = canvas
             .cells_mut()
@@ -2282,11 +2366,71 @@ mod tests {
                     sky,
                     "the open sky reaches the left edge"
                 );
-                assert!((0..height as usize / 4).all(|row| {
-                    (0..width as usize * 42 / 100)
+                assert!((0..height as usize / 5).all(|row| {
+                    (0..width as usize * 16 / 100)
                         .all(|col| canvas.cells_mut()[row * width as usize + col].fg == sky)
                 }));
             }
+        }
+    }
+
+    #[test]
+    fn canopy_roof_has_asymmetric_top_coverage_and_an_organic_edge() {
+        for seed in [31, 71, 113] {
+            let theme = test_theme(120, 36, seed);
+            let mask = canopy_mask(&theme, 120, 36, Rgb(74, 144, 196));
+            let coverage = |start: usize, end: usize| {
+                (0..8)
+                    .flat_map(|y| (start..end).map(move |x| y * 120 + x))
+                    .filter(|index| mask[*index])
+                    .count() as f32
+                    / ((end - start) * 8) as f32
+            };
+            let left = coverage(0, 60);
+            let right = coverage(60, 120);
+            assert!(
+                (0.18..=0.45).contains(&left),
+                "left roof coverage: {left:.2}; row counts: {:?}",
+                (0..8)
+                    .map(|y| (0..60).filter(|x| mask[y * 120 + x]).count())
+                    .collect::<Vec<_>>()
+            );
+            assert!(
+                (0.55..=0.90).contains(&right),
+                "right roof coverage: {right:.2}"
+            );
+            assert!(theme
+                .clusters
+                .iter()
+                .filter(|cluster| cluster.x < 60.0)
+                .all(|cluster| cluster.y <= 36.0 * 0.36));
+        }
+    }
+
+    #[test]
+    fn canopy_texture_varies_across_rows_without_horizontal_bands() {
+        let mut theme = test_theme(120, 36, 173);
+        theme.day_phase = 0.25;
+        let sky = Rgb(74, 144, 196);
+        let mut canvas = Canvas::new(120, 36);
+        canvas.cells_mut().fill(full_cell(sky));
+        theme.draw_canopy(canvas.cells_mut(), 120, 36);
+        let cells = canvas.cells_mut();
+        for y in 2..8 {
+            let row = &cells[y * 120 + 60..(y + 1) * 120];
+            let mut colors: Vec<_> = row.iter().map(|cell| (cell.fg, cell.bg)).collect();
+            colors.sort_by_key(|(fg, bg)| (fg.0, fg.1, fg.2, bg.0, bg.1, bg.2));
+            colors.dedup();
+            assert!(colors.len() >= 8, "row {y} has only {} tones", colors.len());
+            let prior = &cells[(y - 1) * 120 + 60..y * 120];
+            let varied = row
+                .iter()
+                .zip(prior)
+                .filter(|(current, previous)| {
+                    current.fg != previous.fg || current.bg != previous.bg
+                })
+                .count();
+            assert!(varied >= 20, "row {y} repeats a horizontal band");
         }
     }
 
@@ -2454,6 +2598,31 @@ mod tests {
     }
 
     #[test]
+    fn child_branches_diverge_naturally_without_t_junctions() {
+        for seed in [31, 71, 113, 211] {
+            let theme = test_theme(80, 24, seed);
+            for (index, branch) in theme
+                .branches
+                .iter()
+                .enumerate()
+                .filter(|(_, branch)| branch.depth >= 0.76)
+            {
+                let parent = &theme.branches[branch.parent.expect("child branch has parent")];
+                let parent_angle =
+                    (parent.end.1 - parent.start.1).atan2(parent.end.0 - parent.start.0);
+                let branch_angle =
+                    (branch.end.1 - branch.start.1).atan2(branch.end.0 - branch.start.0);
+                let delta = (branch_angle - parent_angle).abs();
+                let delta = delta.min(std::f32::consts::TAU - delta).to_degrees();
+                assert!(
+                    (20.0..=55.0).contains(&delta),
+                    "branch {index} child angle is {delta:.1} degrees"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn branches_stay_below_the_visual_area_and_daylight_floor() {
         let mut theme = test_theme(120, 36, 47);
         theme.day_phase = 0.25;
@@ -2568,7 +2737,7 @@ mod tests {
         theme.clusters.retain(|cluster| cluster.depth > 0.2);
         theme.draw_canopy(canvas.cells_mut(), 120, 36);
         assert!((0..6).all(|y| {
-            canvas.cells_mut()[y * 120..y * 120 + 45]
+            canvas.cells_mut()[y * 120..y * 120 + 19]
                 .iter()
                 .all(|cell| cell.fg == background && cell.bg == background)
         }));
@@ -2587,9 +2756,102 @@ mod tests {
         let small = canvas
             .cells_mut()
             .iter()
-            .filter(|cell| matches!(cell.ch, '·' | '˙' | ',' | '⠁'))
+            .filter(|cell| matches!(cell.ch, '·' | '.' | '+'))
             .count();
-        assert!(small >= 6, "only {small} distant petals are visible");
+        assert!((6..=12).contains(&small), "visible distant petals: {small}");
+    }
+
+    #[test]
+    fn flying_and_stuck_petals_respect_visual_size_and_count_limits() {
+        let mut theme = test_theme(120, 36, 181);
+        theme.wind_direction = 0.0;
+        theme.petals = (0..20)
+            .map(|index| Petal {
+                x: 10.0 + (index % 5) as f32 * 20.0,
+                y: 5.0 + (index / 5) as f32 * 7.0,
+                origin_x: 0.0,
+                origin_y: 0.0,
+                target_x: 0.0,
+                target_y: 0.0,
+                z: 0.1,
+                duration: 1.0,
+                stick_cooldown: 0.0,
+                drift: 0.0,
+                flutter: 0.0,
+                phase: 0.0,
+                rotation: 0.0,
+            })
+            .collect();
+        let background = Rgb(20, 30, 40);
+        let mut canvas = Canvas::new(120, 36);
+        canvas.cells_mut().fill(full_cell(background));
+        theme.draw_petals(canvas.cells_mut(), 120, 36);
+        let mut visited = vec![false; canvas.cells_mut().len()];
+        let mut components = Vec::new();
+        for start in 0..visited.len() {
+            if visited[start] || canvas.cells_mut()[start].fg == background {
+                continue;
+            }
+            let mut queue = std::collections::VecDeque::from([start]);
+            visited[start] = true;
+            let mut points = Vec::new();
+            while let Some(index) = queue.pop_front() {
+                let x = index % 120;
+                let y = index / 120;
+                points.push((x, y));
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        let nx = x as i32 + dx;
+                        let ny = y as i32 + dy;
+                        if nx < 0 || ny < 0 || nx >= 120 || ny >= 36 {
+                            continue;
+                        }
+                        let next = ny as usize * 120 + nx as usize;
+                        if !visited[next] && canvas.cells_mut()[next].fg != background {
+                            visited[next] = true;
+                            queue.push_back(next);
+                        }
+                    }
+                }
+            }
+            components.push(points);
+        }
+        assert_eq!(components.len(), theme.flying_large_limit());
+        assert!(components.iter().all(|points| {
+            let (min_x, max_x) = points
+                .iter()
+                .fold((120, 0), |(min, max), (x, _)| (min.min(*x), max.max(*x)));
+            let (min_y, max_y) = points
+                .iter()
+                .fold((36, 0), |(min, max), (_, y)| (min.min(*y), max.max(*y)));
+            max_x - min_x < 5 && max_y - min_y < 3
+        }));
+
+        theme.petals.clear();
+        theme.stuck.clear();
+        for index in 0..8 {
+            theme.try_stick(75.0 + index as f32 * 4.0, 20.0);
+        }
+        assert_eq!(theme.stuck.len(), 3);
+        theme.stuck.truncate(1);
+        theme.stuck[0].rotation = 0.0;
+        canvas.cells_mut().fill(full_cell(background));
+        theme.draw_petals(canvas.cells_mut(), 120, 36);
+        let occupied: Vec<_> = canvas
+            .cells_mut()
+            .iter()
+            .enumerate()
+            .filter(|(_, cell)| cell.fg != background)
+            .map(|(index, _)| (index % 120, index / 120))
+            .collect();
+        let (min_x, max_x) = occupied
+            .iter()
+            .fold((120, 0), |(min, max), (x, _)| (min.min(*x), max.max(*x)));
+        let (min_y, max_y) = occupied
+            .iter()
+            .fold((36, 0), |(min, max), (_, y)| (min.min(*y), max.max(*y)));
+        assert!(max_x - min_x < 6);
+        assert!(max_y - min_y < 3);
     }
 
     #[test]
