@@ -58,10 +58,11 @@ space-terminal --help
 - `--fps <valor>` configura a taxa em foco, de 1 a 120 FPS (padrão: 30). Em abas sem foco, o runtime reduz a animação para economizar recursos.
 - `Alt+T` troca para o próximo tema sem reiniciar o shell.
 - `Alt+M` abre o seletor de temas; navegue com as setas, confirme com `Enter` ou feche com `Esc`.
+- A roda do mouse e `Shift+PageUp`/`Shift+PageDown` navegam pelo histórico do terminal; arrastar com o botão esquerdo seleciona texto e `Ctrl+Shift+C` copia a seleção (quando o terminal permite OSC 52).
 - No tema `space`, `F5` alterna o sistema solar, `F9` alterna o warp drive e `F4` ou `Ctrl+Alt+P` troca a paleta.
 - `F12` ou `Ctrl+Alt+S` pausa/retoma a animação; `F10` encerra o compositor.
 
-O shell padrão vem de `$SHELL` no Unix ou `COMSPEC` no Windows. As teclas que não são atalhos do compositor são encaminhadas ao PTY.
+O shell padrão vem de `$SHELL` no Unix ou `COMSPEC` no Windows. As teclas que não são atalhos do compositor são encaminhadas ao PTY. Quando o programa no shell solicita um protocolo de mouse, seus eventos são encaminhados ao PTY; caso contrário, a roda navega pelo histórico e arrastar com o botão esquerdo destaca a seleção no próprio compositor. O histórico do PTY mantém até 10.000 linhas.
 
 ## Criando um tema
 

@@ -18,8 +18,8 @@ use crate::themes;
 use crossterm::{
     cursor::{Hide, SetCursorStyle, Show},
     event::{
-        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        Event, KeyCode, KeyEvent, KeyModifiers,
+        self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyModifiers,
+        MouseButton, MouseEventKind,
     },
     execute,
     style::{Attribute, Print, SetAttribute},
@@ -32,6 +32,7 @@ const CHILD_POLL_TIME: Duration = Duration::from_millis(100);
 const TERMINAL_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_FPS: u16 = 120;
+const MOUSE_SCROLL_LINES: i32 = 3;
 
 struct TerminalGuard;
 
@@ -42,7 +43,7 @@ impl TerminalGuard {
         if let Err(error) = execute!(
             stdout,
             EnterAlternateScreen,
-            EnableMouseCapture,
+            Print("\x1b[?1000h\x1b[?1002h\x1b[?1006h"),
             EnableBracketedPaste,
             Print("\x1b[?1004h"),
             Hide
@@ -50,8 +51,8 @@ impl TerminalGuard {
             let _ = execute!(
                 stdout,
                 Print("\x1b[?1004l"),
+                Print("\x1b[?1006l\x1b[?1002l\x1b[?1000l"),
                 DisableBracketedPaste,
-                DisableMouseCapture,
                 LeaveAlternateScreen
             );
             let _ = terminal::disable_raw_mode();
@@ -70,8 +71,8 @@ impl TerminalGuard {
                 SetCursorStyle::DefaultUserShape,
                 SetAttribute(Attribute::Reset),
                 Print("\x1b[?1004l"),
+                Print("\x1b[?1006l\x1b[?1002l\x1b[?1000l"),
                 DisableBracketedPaste,
-                DisableMouseCapture,
                 LeaveAlternateScreen
             );
             let _ = terminal::disable_raw_mode();
@@ -254,7 +255,7 @@ pub(super) fn run(mut theme: Box<dyn Theme>, fps: u16) -> Result<(), Box<dyn std
     theme.resize(size.0, size.1);
     let mut shell = PtyShell::spawn(size.0, size.1)?;
     let mut terminal_grid = shell.grid();
-    let _terminal = TerminalGuard::enter()?;
+    let _terminal_guard = TerminalGuard::enter()?;
     let mut renderer = Renderer::new(size.0, size.1);
     let mut canvas = Canvas::new(size.0, size.1);
     let mut reactivity = Reactivity::start();
@@ -267,6 +268,8 @@ pub(super) fn run(mut theme: Box<dyn Theme>, fps: u16) -> Result<(), Box<dyn std
     let mut status_notice: Option<(String, Rgb, Instant)> = None;
     let mut last_output_bytes = 0_u64;
     let mut terminal_dirty = false;
+    let mut selection_anchor = None;
+    let mut selection = None;
     let mut picker_open = false;
     let mut picker_selection = themes::index_of(theme.id());
     let mut burst_until = Instant::now();
@@ -323,6 +326,23 @@ pub(super) fn run(mut theme: Box<dyn Theme>, fps: u16) -> Result<(), Box<dyn std
                 Event::Key(key) if key.kind != crossterm::event::KeyEventKind::Release => {
                     if key.code == KeyCode::F(10) {
                         break;
+                    }
+                    if is_copy_selection_key(key)
+                        && terminal_grid.mouse_mode == vt100::MouseProtocolMode::None
+                    {
+                        if let Some(selection) = selection {
+                            copy_selection_to_terminal(&terminal_grid, selection)?;
+                            continue;
+                        }
+                    }
+                    if let Some(delta) = scrollback_delta(key, &terminal_grid) {
+                        if shell.scrollback_by(delta) {
+                            shell.copy_grid_into(&mut terminal_grid);
+                            renderer.terminal_changed();
+                            terminal_dirty = false;
+                            scene_dirty = true;
+                        }
+                        continue;
                     }
                     if is_alt_char(key, 't') {
                         let next_id = themes::next_id(theme.id());
@@ -468,13 +488,63 @@ pub(super) fn run(mut theme: Box<dyn Theme>, fps: u16) -> Result<(), Box<dyn std
                     theme.resize(width, height);
                     canvas.resize(width, height);
                     renderer.resize(width, height);
+                    selection_anchor = None;
+                    selection = None;
+                    renderer.set_selection(None);
                     scene_dirty = true;
                 }
                 Event::Paste(text) => {
                     shell.write_paste(&text, terminal_grid.bracketed_paste)?;
                 }
                 Event::Mouse(mouse) => {
-                    shell.write_mouse(mouse)?;
+                    if terminal_grid.mouse_mode != vt100::MouseProtocolMode::None {
+                        shell.write_mouse(mouse)?;
+                        selection_anchor = None;
+                        selection = None;
+                        renderer.set_selection(None);
+                        scene_dirty = true;
+                    } else {
+                        match mouse.kind {
+                            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                                let delta = if mouse.kind == MouseEventKind::ScrollUp {
+                                    MOUSE_SCROLL_LINES
+                                } else {
+                                    -MOUSE_SCROLL_LINES
+                                };
+                                if shell.scrollback_by(delta) {
+                                    shell.copy_grid_into(&mut terminal_grid);
+                                    renderer.terminal_changed();
+                                    terminal_dirty = false;
+                                    scene_dirty = true;
+                                }
+                                selection_anchor = None;
+                                selection = None;
+                                renderer.set_selection(None);
+                                scene_dirty = true;
+                            }
+                            MouseEventKind::Down(MouseButton::Left) => {
+                                let point = mouse_position(mouse.column, mouse.row, &terminal_grid);
+                                selection_anchor = Some(point);
+                                selection = Some((point, point));
+                                renderer.set_selection(selection);
+                                scene_dirty = true;
+                            }
+                            MouseEventKind::Drag(MouseButton::Left)
+                            | MouseEventKind::Up(MouseButton::Left) => {
+                                if let Some(anchor) = selection_anchor {
+                                    let point =
+                                        mouse_position(mouse.column, mouse.row, &terminal_grid);
+                                    selection = Some((anchor, point));
+                                    renderer.set_selection(selection);
+                                    scene_dirty = true;
+                                }
+                                if matches!(mouse.kind, MouseEventKind::Up(_)) {
+                                    selection_anchor = None;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
                 }
                 Event::FocusGained if !focused => {
                     focused = true;
@@ -646,6 +716,110 @@ fn size_for(terminal: &super::pty_shell::TerminalGrid) -> (u16, u16) {
     (terminal.width, terminal.height)
 }
 
+fn mouse_position(column: u16, row: u16, terminal: &super::pty_shell::TerminalGrid) -> (u16, u16) {
+    (
+        column.min(terminal.width.saturating_sub(1)),
+        row.min(terminal.height.saturating_sub(1)),
+    )
+}
+
+fn is_copy_selection_key(key: KeyEvent) -> bool {
+    matches!(key.code, KeyCode::Char(ch) if ch.eq_ignore_ascii_case(&'c'))
+        && key
+            .modifiers
+            .contains(KeyModifiers::CONTROL | KeyModifiers::SHIFT)
+}
+
+fn copy_selection_to_terminal(
+    terminal: &super::pty_shell::TerminalGrid,
+    selection: ((u16, u16), (u16, u16)),
+) -> io::Result<()> {
+    let text = selected_text(terminal, selection);
+    if text.is_empty() {
+        return Ok(());
+    }
+    let encoded = base64_encode(text.as_bytes());
+    let mut stdout = io::stdout();
+    write!(stdout, "\x1b]52;c;{encoded}\x07")?;
+    stdout.flush()
+}
+
+fn selected_text(
+    terminal: &super::pty_shell::TerminalGrid,
+    selection: ((u16, u16), (u16, u16)),
+) -> String {
+    let (start, end) = selection;
+    let (start, end) = if (start.1, start.0) <= (end.1, end.0) {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    let mut lines = Vec::new();
+    for row in start.1..=end.1.min(terminal.height.saturating_sub(1)) {
+        let first_column = if row == start.1 { start.0 } else { 0 };
+        let last_column = if row == end.1 {
+            end.0
+        } else {
+            terminal.width.saturating_sub(1)
+        };
+        let mut line = String::new();
+        for column in first_column..=last_column.min(terminal.width.saturating_sub(1)) {
+            if let Some(cell) = terminal
+                .cells
+                .get(row as usize * terminal.width as usize + column as usize)
+            {
+                if !cell.wide_continuation {
+                    if let Some(text) = &cell.text {
+                        line.push_str(text);
+                    } else {
+                        line.push(cell.ch);
+                    }
+                }
+            }
+        }
+        lines.push(line.trim_end_matches(' ').to_string());
+    }
+    lines.join("\n")
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut output = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let first = chunk[0];
+        let second = chunk.get(1).copied().unwrap_or(0);
+        let third = chunk.get(2).copied().unwrap_or(0);
+        output.push(TABLE[(first >> 2) as usize] as char);
+        output.push(TABLE[(((first & 0x03) << 4) | (second >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            output.push(TABLE[(((second & 0x0f) << 2) | (third >> 6)) as usize] as char);
+        } else {
+            output.push('=');
+        }
+        if chunk.len() > 2 {
+            output.push(TABLE[(third & 0x3f) as usize] as char);
+        } else {
+            output.push('=');
+        }
+    }
+    output
+}
+
+fn scrollback_delta(key: KeyEvent, terminal: &super::pty_shell::TerminalGrid) -> Option<i32> {
+    if !key.modifiers.contains(KeyModifiers::SHIFT)
+        || terminal.alternate_screen
+        || terminal.mouse_mode != vt100::MouseProtocolMode::None
+    {
+        return None;
+    }
+    let rows = i32::from(terminal.height.saturating_sub(1));
+    match key.code {
+        KeyCode::PageUp => Some(rows),
+        KeyCode::PageDown => Some(-rows),
+        _ => None,
+    }
+}
+
 fn is_alt_char(key: KeyEvent, expected: char) -> bool {
     matches!(key.code, KeyCode::Char(ch) if ch.eq_ignore_ascii_case(&expected))
         && key.modifiers.contains(KeyModifiers::ALT)
@@ -790,6 +964,52 @@ mod tests {
         assert_eq!(encode_key(ctrl_left, false).unwrap(), b"\x1b[1;5D");
         let ctrl_right = KeyEvent::new(KeyCode::Right, KeyModifiers::CONTROL);
         assert_eq!(encode_key(ctrl_right, false).unwrap(), b"\x1b[1;5C");
+    }
+
+    #[test]
+    fn shifted_page_keys_scroll_history_only_outside_mouse_driven_screens() {
+        let terminal = super::super::pty_shell::TerminalGrid::new(80, 24);
+        let page_up = KeyEvent::new(KeyCode::PageUp, KeyModifiers::SHIFT);
+        let page_down = KeyEvent::new(KeyCode::PageDown, KeyModifiers::SHIFT);
+        assert_eq!(scrollback_delta(page_up, &terminal), Some(23));
+        assert_eq!(scrollback_delta(page_down, &terminal), Some(-23));
+
+        let ordinary_page_up = KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE);
+        assert_eq!(scrollback_delta(ordinary_page_up, &terminal), None);
+
+        let mut alternate = terminal.clone();
+        alternate.alternate_screen = true;
+        assert_eq!(scrollback_delta(page_up, &alternate), None);
+
+        let mut mouse_driven = terminal;
+        mouse_driven.mouse_mode = vt100::MouseProtocolMode::Press;
+        assert_eq!(scrollback_delta(page_up, &mouse_driven), None);
+    }
+
+    #[test]
+    fn mouse_position_is_clamped_to_terminal_bounds() {
+        let terminal = super::super::pty_shell::TerminalGrid::new(80, 24);
+        assert_eq!(mouse_position(100, 30, &terminal), (79, 23));
+    }
+
+    #[test]
+    fn copy_selection_shortcut_and_text_encoding_are_supported() {
+        let key = KeyEvent::new(
+            KeyCode::Char('C'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        );
+        assert!(is_copy_selection_key(key));
+        assert_eq!(base64_encode(b"a"), "YQ==");
+        assert_eq!(base64_encode(b"abc"), "YWJj");
+    }
+
+    #[test]
+    fn selected_terminal_text_spans_rows_without_trailing_padding() {
+        let mut terminal = super::super::pty_shell::TerminalGrid::new(5, 2);
+        terminal.cells[1].ch = 'A';
+        terminal.cells[2].ch = 'B';
+        terminal.cells[5].ch = 'C';
+        assert_eq!(selected_text(&terminal, ((1, 0), (0, 1))), "AB\nC");
     }
 
     #[test]
