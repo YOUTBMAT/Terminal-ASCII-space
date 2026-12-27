@@ -14,6 +14,7 @@ pub const CELL_ATTR_DIM: u8 = 2;
 pub const CELL_ATTR_ITALIC: u8 = 4;
 pub const CELL_ATTR_UNDERLINE: u8 = 8;
 pub const CELL_ATTR_INVERSE: u8 = 16;
+const SCROLLBACK_LINES: usize = 10_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PtyShellError {
@@ -27,9 +28,10 @@ pub enum PtyShellError {
     ReaderThreadPanicked,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TerminalCell {
     pub ch: char,
+    pub text: Option<String>,
     pub fg: Option<Rgb>,
     pub bg: Option<Rgb>,
     pub attrs: u8,
@@ -40,6 +42,7 @@ impl TerminalCell {
     fn blank() -> Self {
         Self {
             ch: ' ',
+            text: None,
             fg: None,
             bg: None,
             attrs: 0,
@@ -96,7 +99,7 @@ struct Emulator {
 impl Emulator {
     fn new(width: u16, height: u16) -> Self {
         Self {
-            parser: vt100::Parser::new(height, width, 0),
+            parser: vt100::Parser::new(height, width, SCROLLBACK_LINES),
             width,
             height,
         }
@@ -110,6 +113,23 @@ impl Emulator {
 
     fn process(&mut self, bytes: &[u8]) {
         self.parser.process(bytes);
+    }
+
+    fn scrollback_by(&mut self, rows: i32) -> bool {
+        let screen = self.parser.screen_mut();
+        let current = screen.scrollback();
+        let target = if rows >= 0 {
+            current
+                .saturating_add(rows as usize)
+                .min(screen.scrollback_len())
+        } else {
+            current.saturating_sub(rows.unsigned_abs() as usize)
+        };
+        if target == current {
+            return false;
+        }
+        screen.set_scrollback(target);
+        true
     }
 
     fn copy_grid_into(&self, target: &mut TerminalGrid) {
@@ -136,7 +156,9 @@ impl Emulator {
                     target.cells[index] = TerminalCell::blank();
                     continue;
                 };
-                let ch = cell.contents().chars().next().unwrap_or(' ');
+                let contents = cell.contents();
+                let ch = contents.chars().next().unwrap_or(' ');
+                let text = (contents.chars().count() > 1).then(|| contents.to_string());
                 let mut attrs = 0;
                 if cell.bold() {
                     attrs |= CELL_ATTR_BOLD;
@@ -154,6 +176,7 @@ impl Emulator {
                 }
                 target.cells[index] = TerminalCell {
                     ch,
+                    text,
                     fg: color_to_rgb(cell.fgcolor()),
                     bg: color_to_rgb(cell.bgcolor()),
                     attrs,
@@ -287,6 +310,11 @@ impl PtyShell {
     pub fn copy_grid_into(&self, target: &mut TerminalGrid) {
         let emulator = self.emulator.lock().unwrap_or_else(|p| p.into_inner());
         emulator.copy_grid_into(target);
+    }
+
+    pub fn scrollback_by(&mut self, rows: i32) -> bool {
+        let mut emulator = self.emulator.lock().unwrap_or_else(|p| p.into_inner());
+        emulator.scrollback_by(rows)
     }
 
     pub fn write_paste(&mut self, text: &str, bracketed: bool) -> io::Result<()> {
@@ -589,6 +617,31 @@ mod tests {
         assert!(grid.cells[2].wide_continuation);
         assert_eq!(grid.cells[3].ch, 'B');
         assert_eq!(grid.cursor, (4, 0));
+    }
+
+    #[test]
+    fn vt_parser_preserves_multi_codepoint_terminal_glyphs() {
+        let mut emulator = Emulator::new(8, 2);
+        emulator.process("e\u{301} ⚙️".as_bytes());
+        let mut grid = TerminalGrid::new(8, 2);
+        emulator.copy_grid_into(&mut grid);
+
+        assert_eq!(grid.cells[0].ch, 'e');
+        assert_eq!(grid.cells[0].text.as_deref(), Some("e\u{301}"));
+        assert_eq!(grid.cells[2].ch, '⚙');
+        assert_eq!(grid.cells[2].text.as_deref(), Some("⚙️"));
+    }
+
+    #[test]
+    fn scrollback_can_move_back_and_return_to_live_output() {
+        let mut emulator = Emulator::new(4, 2);
+        emulator.process(b"one\r\ntwo\r\nthree\r\nfour");
+
+        assert!(emulator.parser.screen().scrollback_len() > 0);
+        assert!(emulator.scrollback_by(1));
+        assert_eq!(emulator.parser.screen().scrollback(), 1);
+        assert!(emulator.scrollback_by(-1));
+        assert_eq!(emulator.parser.screen().scrollback(), 0);
     }
 
     #[test]

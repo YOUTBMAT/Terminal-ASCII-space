@@ -22,6 +22,7 @@ pub struct Renderer {
     width: u16,
     height: u16,
     previous: Vec<Cell>,
+    previous_text: Vec<Option<String>>,
     row_cells: Vec<Cell>,
     text_shadow: Vec<bool>,
     notice_chars: Vec<char>,
@@ -29,6 +30,7 @@ pub struct Renderer {
     output: BufWriter<Stdout>,
     force: bool,
     text_shadow_dirty: bool,
+    selection: Option<((u16, u16), (u16, u16))>,
 }
 
 impl Renderer {
@@ -37,6 +39,7 @@ impl Renderer {
             width,
             height,
             previous: vec![Cell::default(); width as usize * height as usize],
+            previous_text: vec![None; width as usize * height as usize],
             row_cells: Vec::with_capacity(width as usize),
             text_shadow: vec![false; width as usize * height as usize],
             notice_chars: Vec::with_capacity(32),
@@ -44,6 +47,7 @@ impl Renderer {
             output: BufWriter::with_capacity(128 * 1024, io::stdout()),
             force: true,
             text_shadow_dirty: true,
+            selection: None,
         }
     }
 
@@ -51,6 +55,7 @@ impl Renderer {
         self.width = width;
         self.height = height;
         self.previous = vec![Cell::default(); width as usize * height as usize];
+        self.previous_text = vec![None; width as usize * height as usize];
         self.row_cells = Vec::with_capacity(width as usize);
         self.text_shadow
             .resize(width as usize * height as usize, false);
@@ -66,6 +71,13 @@ impl Renderer {
         self.text_shadow_dirty = true;
     }
 
+    pub fn set_selection(&mut self, selection: Option<((u16, u16), (u16, u16))>) {
+        if self.selection != selection {
+            self.selection = selection;
+            self.force = true;
+        }
+    }
+
     pub fn draw(
         &mut self,
         canvas: &Canvas,
@@ -77,7 +89,8 @@ impl Renderer {
         debug_assert_eq!(self.width, canvas.width);
         debug_assert_eq!(self.height, canvas.height);
         let cursor = terminal.cursor;
-        if self.text_shadow_dirty {
+        let refresh_text_region = self.text_shadow_dirty;
+        if refresh_text_region {
             self.update_text_shadow(terminal);
             self.text_shadow_dirty = false;
         }
@@ -92,6 +105,7 @@ impl Renderer {
         let notice_len = notice_chars.len();
         let stdout = &mut self.output;
         let row_cells = &mut self.row_cells;
+        let blank_terminal_cell = crate::engine::pty_shell::TerminalCell::default();
         let notice_position = if notice_len == 0 {
             None
         } else {
@@ -104,8 +118,7 @@ impl Renderer {
                 let term_cell = terminal
                     .cells
                     .get(y as usize * terminal.width as usize + x as usize)
-                    .copied()
-                    .unwrap_or_default();
+                    .unwrap_or(&blank_terminal_cell);
                 let protect_cursor = terminal.cursor_visible && x == cursor.0 && y == cursor.1;
                 let mut cell = canvas.composed_cell(
                     x,
@@ -114,11 +127,25 @@ impl Renderer {
                     protect_cursor,
                     text_shadow[y as usize * self.width as usize + x as usize],
                 );
+                let index = y as usize * self.width as usize + x as usize;
+                cell = preserve_text_region(
+                    cell,
+                    self.previous[index],
+                    self.force,
+                    refresh_text_region,
+                    text_shadow[index],
+                );
                 if let (Some((start_x, notice_y)), Some((_, accent))) = (notice_position, notice) {
                     if y == notice_y && x >= start_x && ((x - start_x) as usize) < notice_len {
                         let offset = (x - start_x) as usize;
                         apply_notice(&mut cell, notice_chars[offset], offset, accent);
                     }
+                }
+                if self
+                    .selection
+                    .is_some_and(|(start, end)| selection_contains(start, end, (x, y)))
+                {
+                    apply_selection(&mut cell);
                 }
                 row_cells.push(cell);
             }
@@ -136,12 +163,27 @@ impl Renderer {
             }
             normalize_wide_cells(row_cells, terminal, y, cursor);
             let end = start + row_cells.len();
-            let line_changed = self.force || row_cells.as_slice() != &self.previous[start..end];
+            let line_changed = self.force
+                || row_cells.as_slice() != &self.previous[start..end]
+                || (0..self.width as usize).any(|x| {
+                    self.previous_text[start + x].as_deref()
+                        != terminal
+                            .cells
+                            .get(y as usize * terminal.width as usize + x)
+                            .and_then(|cell| cell.text.as_deref())
+                });
             if line_changed {
                 let mut x = 0;
                 while x < row_cells.len() {
                     let cell = row_cells[x];
-                    if cell.wide_continuation || (!self.force && self.previous[start + x] == cell) {
+                    let current_text = terminal
+                        .cells
+                        .get(y as usize * terminal.width as usize + x)
+                        .and_then(|cell| cell.text.as_deref());
+                    let text_unchanged = self.previous_text[start + x].as_deref() == current_text;
+                    if cell.wide_continuation
+                        || (!self.force && self.previous[start + x] == cell && text_unchanged)
+                    {
                         x += 1;
                         continue;
                     }
@@ -150,8 +192,14 @@ impl Renderer {
                     x += 1;
                     while x < row_cells.len() {
                         let next = row_cells[x];
+                        let current_text = terminal
+                            .cells
+                            .get(y as usize * terminal.width as usize + x)
+                            .and_then(|cell| cell.text.as_deref());
+                        let text_unchanged =
+                            self.previous_text[start + x].as_deref() == current_text;
                         if next.wide_continuation
-                            || (!self.force && self.previous[start + x] == next)
+                            || (!self.force && self.previous[start + x] == next && text_unchanged)
                             || !same_style(cell, next)
                         {
                             break;
@@ -166,11 +214,33 @@ impl Renderer {
                         SetBackgroundColor(to_color(cell.bg))
                     )?;
                     set_attributes(stdout, &mut self.output_attrs, cell.attrs)?;
-                    for cell in &row_cells[run_start..x] {
-                        write!(stdout, "{}", cell.ch)?;
+                    for (offset, cell) in row_cells[run_start..x].iter().enumerate() {
+                        let column = run_start + offset;
+                        let terminal_cell = terminal
+                            .cells
+                            .get(y as usize * terminal.width as usize + column);
+                        if let Some(text) = terminal_cell
+                            .filter(|terminal_cell| {
+                                !cell.wide_continuation
+                                    && terminal_cell.ch == cell.ch
+                                    && cell.ch != ' '
+                            })
+                            .and_then(|terminal_cell| terminal_cell.text.as_deref())
+                        {
+                            stdout.write_all(text.as_bytes())?;
+                        } else {
+                            write!(stdout, "{}", cell.ch)?;
+                        }
                     }
                 }
                 self.previous[start..end].copy_from_slice(row_cells);
+                for (column, previous_text) in self.previous_text[start..end].iter_mut().enumerate()
+                {
+                    *previous_text = terminal
+                        .cells
+                        .get(y as usize * terminal.width as usize + column)
+                        .and_then(|cell| cell.text.clone());
+                }
             }
         }
         if !animate {
@@ -210,6 +280,24 @@ impl Renderer {
     }
 }
 
+fn selection_contains(start: (u16, u16), end: (u16, u16), point: (u16, u16)) -> bool {
+    let start_key = (start.1, start.0);
+    let end_key = (end.1, end.0);
+    let point_key = (point.1, point.0);
+    let (first, last) = if start_key <= end_key {
+        (start_key, end_key)
+    } else {
+        (end_key, start_key)
+    };
+    point_key >= first && point_key <= last
+}
+
+fn apply_selection(cell: &mut Cell) {
+    cell.fg = Rgb(255, 255, 255);
+    cell.bg = Rgb(47, 105, 190);
+    cell.attrs = 0;
+}
+
 fn normalize_wide_cells(cells: &mut [Cell], terminal: &TerminalGrid, row: u16, cursor: (u16, u16)) {
     for column in 0..cells.len() {
         if cells[column].wide_continuation
@@ -227,15 +315,14 @@ fn normalize_wide_cells(cells: &mut [Cell], terminal: &TerminalGrid, row: u16, c
             terminal
                 .cells
                 .get(row as usize * terminal.width as usize + next_column)
-                .copied()
-                .unwrap_or_default()
         } else {
-            Default::default()
+            None
         };
         let next_is_cursor = cursor == (next_column as u16, row) && terminal.cursor_visible;
         if next_is_cursor
-            || (!terminal_cell.wide_continuation
-                && (terminal_cell.ch != ' ' || terminal_cell.bg.is_some()))
+            || terminal_cell.is_some_and(|cell| {
+                !cell.wide_continuation && (cell.ch != ' ' || cell.bg.is_some())
+            })
         {
             cells[column].ch = '·';
         } else {
@@ -248,6 +335,20 @@ fn normalize_wide_cells(cells: &mut [Cell], terminal: &TerminalGrid, row: u16, c
             next_cell.attrs = previous_cell.attrs;
             next_cell.wide_continuation = true;
         }
+    }
+}
+
+fn preserve_text_region(
+    current: Cell,
+    previous: Cell,
+    force: bool,
+    refresh_text_region: bool,
+    near_text: bool,
+) -> Cell {
+    if !force && !refresh_text_region && near_text {
+        previous
+    } else {
+        current
     }
 }
 
@@ -493,9 +594,8 @@ fn find_notice_position(
                     return false;
                 }
                 let index = y as usize * terminal.width as usize + cell_x as usize;
-                let term_cell = terminal.cells.get(index).copied().unwrap_or_default();
-                term_cell.ch == ' '
-                    && term_cell.bg.is_none()
+                let term_cell = terminal.cells.get(index);
+                term_cell.map_or(true, |cell| cell.ch == ' ' && cell.bg.is_none())
                     && !(cell_x.abs_diff(cursor.0) <= 1 && y.abs_diff(cursor.1) <= 1)
             });
             available.then_some((x, y))
@@ -541,6 +641,41 @@ mod tests {
         renderer.update_text_shadow(&terminal);
         assert!(renderer.text_shadow[6]);
         assert!(renderer.text_shadow[8]);
+    }
+
+    #[test]
+    fn text_region_does_not_redraw_animation_between_terminal_updates() {
+        let previous = Cell {
+            bg: Rgb(12, 14, 20),
+            ..Cell::default()
+        };
+        let current = Cell {
+            bg: Rgb(90, 14, 20),
+            ..Cell::default()
+        };
+        assert_eq!(
+            preserve_text_region(current, previous, false, false, true),
+            previous
+        );
+        assert_eq!(
+            preserve_text_region(current, previous, false, true, true),
+            current
+        );
+    }
+
+    #[test]
+    fn selection_includes_dragged_cells_in_either_direction() {
+        assert!(selection_contains((4, 2), (1, 1), (2, 2)));
+        assert!(selection_contains((1, 1), (4, 2), (1, 1)));
+        assert!(!selection_contains((1, 1), (4, 2), (5, 2)));
+    }
+
+    #[test]
+    fn selection_uses_a_stable_contrasting_highlight() {
+        let mut cell = Cell::default();
+        apply_selection(&mut cell);
+        assert_eq!(cell.fg, Rgb(255, 255, 255));
+        assert_eq!(cell.bg, Rgb(47, 105, 190));
     }
 
     #[test]
